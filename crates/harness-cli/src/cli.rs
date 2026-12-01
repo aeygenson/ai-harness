@@ -96,6 +96,14 @@ pub(crate) enum Command {
         #[arg(long)]
         restore: Option<String>,
     },
+    /// Leave a note for the role a task is with (for example after it failed
+    /// twice): its next run reads it, until its step is accepted. Replaces an
+    /// earlier note.
+    Note {
+        task_id: String,
+        /// What the role should know, for example a correction of an earlier note.
+        note: String,
+    },
     /// Ask the architect to stop patching and propose a different approach, for
     /// a waiting task that keeps going round in circles. The harness does this
     /// by itself when one role sends the work back 3 times in a row.

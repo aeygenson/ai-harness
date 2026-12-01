@@ -117,6 +117,7 @@ next. The harness then **trusts, but verifies**:
 | **Triage** | The Tasks tab's «Triage (t)» button or `harness triage <task>` starts your own Claude Code, Codex or Cursor with a ready playbook: it reads the task's logs and handoffs, names the cause and the next command, and drafts a GitHub issue for a harness bug. It changes nothing until you agree. |
 | **A folder per task** | In a project on GitHub every task gets its own branch and its own git worktree next to the project (`app.tasks/task-003`), so your folder never changes branch while the roles work. |
 | **Restore code to a step** | When a task waits for you, «↶ Restore code here (b)» on an earlier step, or `harness reject <task> --to <role> --restore round-01/01-architect`, brings the code back to how it was after that step as a new commit (history kept), then sends the task to the role with your note. |
+| **A note for a working role** | When a task is still with a role (it failed twice, or a limit stopped it), it does not wait for a decision. `harness note <task> "..."` or the MCP tool `note_for_role` leaves that role a note, for example to correct an earlier one; its next run reads it, until its step is accepted. |
 | **Loops are caught** | When one role sends the work back 3 times in a row, the task is going round in circles: the harness hands it to the architect, who reads the whole history of rejections and proposes a different approach (`docs/design/<task>-rethink.md`). You accept it (the architect rewrites the design for you to approve) or go on as before. Ask for it yourself with «To» → «architect: rethink the approach», `harness rethink <task>` or the MCP tool `rethink`. |
 | **Isolated agents** | Every project configures its agents itself: no personal plugins, MCP servers or saved keys leak in from your own setup. |
 | **Secrets handled carefully** | Logins and keys live in `~/.harness/credentials/` (readable only by you), never in the project, git, logs or an agent's environment, and are shown as `***` in every log. |
@@ -179,6 +180,7 @@ harness task new task-001 "Add a CSV export to the report page"
 harness run task-001                 # Architect writes the design, then waits for you
 harness approve task-001             # Developer, Tester and Security take over,
                                      # with the Architect checking the code twice
+harness note task-001 "It is round 2"  # a note for the role a task is with (after it failed)
 harness stop task-001                # stop a run in the TUI or another terminal (--now: at once)
 harness status task-001              # where the task is and its history
 harness retro task-001               # what went well and what to improve

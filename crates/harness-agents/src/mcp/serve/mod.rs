@@ -12,6 +12,7 @@
 mod actions;
 mod arguments;
 mod decisions;
+mod note;
 mod read;
 mod tools;
 
@@ -52,7 +53,8 @@ run. Only one harness works in a project at a time, and while a run goes it swit
 branches and commits in the project folder: do not change files there yourself meanwhile. \
 Decisions on a waiting task (decide: approve a design, answer a role, send work back, \
 accept a new approach; rethink: ask the architect for a different approach when a task goes \
-round in circles; finish_task: accept the result) are the person's: make them only when they told you what \
+round in circles; finish_task: accept the result; note_for_role: a note for the role a \
+task is with, for example after it failed twice) are the person's: make them only when they told you what \
 to decide, and pass their own words to finish_task. Pass seen_steps and seen_stage from task_status, so a \
 decision never lands on a task that has moved on. Agents a role can use (read_settings shows \
 which role has which): claude, codex, antigravity (Google's models), dsh, dsh+nvidia, cursor, \
