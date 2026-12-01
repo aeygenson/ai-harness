@@ -43,6 +43,18 @@ pub enum MockStep {
     ChangeGitConfig,
     /// Write a `handoff.json` that is not valid.
     WriteGarbage,
+    /// Change project files, then fail as if the agent crashed halfway.
+    CrashAfterWriting(Vec<(String, String)>),
+    /// Change project files, then write an approved handoff that sends the
+    /// work to `next` but names round `round`, which may not be the task's.
+    FinishInRound {
+        /// The round written into `handoff.json`.
+        round: u32,
+        /// The role (or the end) the handoff asks to go to next.
+        next: NextStep,
+        /// `(path in the project, contents)` pairs.
+        files: Vec<(String, String)>,
+    },
     /// Pretend the subscription limit was hit.
     UsageLimit,
     /// Change project files, then stop as if the time limit was reached.
@@ -179,6 +191,17 @@ impl MockAgent {
             MockStep::StopNow(files) => {
                 return stop_after_writing(job, &files, RunEnd::StoppedByUser, log);
             }
+            MockStep::CrashAfterWriting(files) => {
+                let end = RunEnd::Failed("the mock agent crashed".into());
+                return stop_after_writing(job, &files, end, log);
+            }
+            MockStep::FinishInRound { round, next, files } => done_if(
+                write_files(dir, &files)
+                    .and_then(|()| {
+                        write_result_in_round(job, round, Verdict::Approved, next, "approved")
+                    })
+                    .is_ok(),
+            ),
             // `run` handles it: it waits.
             MockStep::WorkUntilStopped { .. } => {
                 RunEnd::Failed("the mock agent's step did not work".into())
@@ -346,6 +369,17 @@ fn write_result(
     next: NextStep,
     summary: &str,
 ) -> std::io::Result<()> {
+    write_result_in_round(job, job.round, verdict, next, summary)
+}
+
+/// Like [`write_result`], with the round written into `handoff.json` given.
+fn write_result_in_round(
+    job: &RoleJob,
+    round: u32,
+    verdict: Verdict,
+    next: NextStep,
+    summary: &str,
+) -> std::io::Result<()> {
     let issues = if verdict == Verdict::Rejected {
         vec![Issue {
             severity: Severity::High,
@@ -358,7 +392,7 @@ fn write_result(
     let handoff = Handoff {
         schema_version: 1,
         task_id: job.task_id.clone(),
-        round: job.round,
+        round,
         role: job.role,
         verdict,
         next_role: next,

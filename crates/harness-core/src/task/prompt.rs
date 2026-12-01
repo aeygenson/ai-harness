@@ -26,9 +26,12 @@ pub struct Context<'a> {
     pub facts: &'a str,
     /// The role's skills.
     pub skills: &'a RoleSkills,
-    /// A limit stopped this role's previous run and left these changed files
-    /// in the folder: the agent continues from them.
+    /// A limit or a refused handoff stopped this role's previous run and left
+    /// these changed files in the folder: the agent continues from them.
     pub resumed: Option<&'a [String]>,
+    /// Why this role's previous attempt in this run was not accepted (its
+    /// handoff was refused, or the agent failed): the agent fixes that first.
+    pub retry_reason: Option<&'a str>,
 }
 
 /// At most this many unfinished files are named in the prompt.
@@ -38,8 +41,8 @@ const MAX_RESUMED_SHOWN: usize = 50;
 /// reads about earlier steps: which files it had already changed.
 fn resumed_text(files: &[String]) -> String {
     let mut text = String::from(
-        "Your previous run of this step stopped before you wrote a handoff (a time or \
-         usage limit, or a failure after that). The files you had changed are still in the \
+        "Your previous run of this step stopped before its handoff was accepted (a time or \
+         usage limit, a refused handoff, or a failure after that). The files you had changed are still in the \
          project folder, uncommitted. Read them first and continue from them; do not start \
          over and do not undo them without a reason. Changed files:\n",
     );
@@ -51,6 +54,22 @@ fn resumed_text(files: &[String]) -> String {
     }
     text.push('\n');
     text
+}
+
+/// The longest reason for a retry shown in the prompt, in characters: enough
+/// for the refusal and the paths of the log and patch, not a whole log.
+const MAX_RETRY_REASON: usize = 1000;
+
+/// Told to a role whose previous attempt in this run was not accepted, so
+/// the retry does not repeat the same mistake.
+fn retry_text(reason: &str) -> String {
+    format!(
+        "Your previous attempt at this step was not accepted: {}\n\
+         Fix that in this attempt. If it was about handoff.json (for example the round, \
+         the role or where the work goes next), take those values from this prompt, not \
+         from notes of earlier steps.\n\n",
+        crate::text::safe_line(reason, MAX_RETRY_REASON)
+    )
 }
 
 /// Builds the whole prompt an agent receives for `role` in this task.
@@ -73,6 +92,9 @@ pub fn build(role: Role, state: &TaskState, context: Context<'_>, output_dir: &P
     prompt.push_str(context.facts);
     if let Some(files) = context.resumed {
         prompt.push_str(&resumed_text(files));
+    }
+    if let Some(reason) = context.retry_reason {
+        prompt.push_str(&retry_text(reason));
     }
     if let Some(previous) = context.previous {
         prompt.push_str(&previous_text(previous));
@@ -339,7 +361,37 @@ mod tests {
             facts: "",
             skills,
             resumed: None,
+            retry_reason: None,
         }
+    }
+
+    #[test]
+    fn a_retry_is_told_why_the_attempt_before_was_refused() {
+        let skills = RoleSkills::default();
+        let reason =
+            "handoff refused: handoff is for round 3, but the task is in round 2\n\x1b[31m";
+        let context = Context {
+            retry_reason: Some(reason),
+            ..context(None, &skills)
+        };
+        let mut state = TaskState::new("task-007", Workflow::Task, DEFAULT_MAX_ROUNDS);
+        state.round = 2;
+
+        let prompt = build(
+            Role::Developer,
+            &state,
+            context,
+            Path::new("/p/.harness/runs/task-007/inbox"),
+        );
+
+        assert!(
+            prompt.contains(
+                "not accepted: handoff refused: handoff is for round 3, but the task is in round 2"
+            ),
+            "{prompt}"
+        );
+        assert!(!prompt.contains('\x1b'), "control characters are removed");
+        assert!(!prompt_for(Role::Developer).contains("previous attempt"));
     }
 
     #[test]
