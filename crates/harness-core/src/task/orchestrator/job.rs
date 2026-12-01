@@ -13,6 +13,26 @@ use crate::task::TaskState;
 
 use super::RunSetup;
 
+/// What the role's earlier attempts left for this one.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Earlier<'a> {
+    /// Unfinished work in the folder that the agent continues from.
+    pub resumed: Option<&'a [String]>,
+    /// Why the previous attempt in this run was not accepted.
+    pub retry_reason: Option<&'a str>,
+}
+
+impl<'a> Earlier<'a> {
+    /// What an attempt gets: the resumed files, and `problem` of the attempt
+    /// before (empty on the first attempt, so then no reason is given).
+    pub(super) fn new(resumed: Option<&'a [String]>, problem: &'a str) -> Self {
+        Self {
+            resumed,
+            retry_reason: (!problem.is_empty()).then_some(problem),
+        }
+    }
+}
+
 /// The job for `role` (an empty inbox, the full prompt) and the manifest
 /// that is saved with the step if the role's work is accepted.
 pub(super) fn prepare_job(
@@ -21,7 +41,7 @@ pub(super) fn prepare_job(
     state: &TaskState,
     role: Role,
     setup: RunSetup<'_>,
-    resumed: Option<&[String]>,
+    earlier: Earlier<'_>,
 ) -> Result<(RoleJob, Manifest), StoreError> {
     let output_dir = store.prepare_inbox()?;
     let steps = store.steps()?;
@@ -36,7 +56,8 @@ pub(super) fn prepare_job(
         previous: steps.last().map(|step| &step.handoff),
         facts: &facts,
         skills: &skills,
-        resumed,
+        resumed: earlier.resumed,
+        retry_reason: earlier.retry_reason,
     };
     let prompt = prompt::build(role, state, context, &output_dir);
     let manifest = manifest::build(role, setup.agents, &skills, &prompt);

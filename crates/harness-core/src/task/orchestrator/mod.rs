@@ -16,8 +16,11 @@
 //!    checked against the role's permissions and against [`MAX_CHANGE_BYTES`],
 //!    so build output never lands in git.
 //! 3. If the role's work is accepted, everything is committed:
-//!    `task-001 round 2: tester (rejected) - ...`. A failed attempt is thrown
-//!    away; its changes are kept as a patch next to its log first.
+//!    `task-001 round 2: tester (rejected) - ...`. An attempt whose agent
+//!    failed is thrown away; its changes are kept as a patch next to its log
+//!    first. An attempt whose agent finished but whose handoff was refused (or
+//!    missing) keeps its changes in the folder as unfinished work. Either way
+//!    the next attempt is told why the one before was not accepted.
 //!
 //! The user can stop a run (see [`manual`]): after the running role's step, or at
 //! once, keeping the role's unfinished changes like a time limit does.
@@ -62,7 +65,7 @@ use crate::text;
 use accept::{accept_inbox, Acceptance};
 use changes::{after_failure, check_changes, stop_at_limit, AfterFailure, RoleAt};
 use guard::Before;
-use job::prepare_job;
+use job::{prepare_job, Earlier};
 
 /// How many times one role may try before the harness gives up and asks the user.
 pub const ATTEMPTS_PER_ROLE: u32 = 2;
@@ -196,7 +199,10 @@ pub async fn run_watching<A: AgentRunner>(
         let mut failure_logs: Vec<PathBuf> = Vec::new();
         for _ in 0..ATTEMPTS_PER_ROLE {
             let before = Before::take(repo, setup.watched)?;
-            let (job, manifest) = prepare_job(repo, store, state, role, setup, resumed.as_deref())?;
+            // From the second attempt on, the agent is told why the one
+            // before was not accepted, so it does not repeat the mistake.
+            let earlier = Earlier::new(resumed.as_deref(), &problem);
+            let (job, manifest) = prepare_job(repo, store, state, role, setup, earlier)?;
             let outcome = agent.run(&job).await;
             if let Some(stop) = before.check(repo, setup.watched, role)? {
                 return Ok(stop);
@@ -227,7 +233,10 @@ pub async fn run_watching<A: AgentRunner>(
                     );
                     failure_logs.push(log);
                     let at = RoleAt::new(repo, store, state, role);
-                    match after_failure(at, resumed.is_some(), &mut failure_logs, &mut problem)? {
+                    // A crash may have left broken work: it is thrown away,
+                    // unless it continues unfinished work.
+                    let keep = resumed.is_some();
+                    match after_failure(at, keep, &mut failure_logs, &mut problem)? {
                         AfterFailure::Stop(stop) => return Ok(stop),
                         AfterFailure::Retry(kept) => {
                             resumed = kept;
@@ -255,7 +264,10 @@ pub async fn run_watching<A: AgentRunner>(
                     problem = format!("{why} (full log: {})", log.display());
                     failure_logs.push(log);
                     let at = RoleAt::new(repo, store, state, role);
-                    match after_failure(at, resumed.is_some(), &mut failure_logs, &mut problem)? {
+                    // The agent finished its run; only its handoff was wrong
+                    // (for example the wrong round). Its work stays in the
+                    // folder, so the retry only has to fix the handoff.
+                    match after_failure(at, true, &mut failure_logs, &mut problem)? {
                         AfterFailure::Stop(stop) => return Ok(stop),
                         AfterFailure::Retry(kept) => resumed = kept,
                     }

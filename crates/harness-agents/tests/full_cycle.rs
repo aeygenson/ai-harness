@@ -716,7 +716,7 @@ async fn a_failed_attempt_is_rolled_back_before_the_retry() {
     let agent = MockAgent::new()
         .then(
             Role::Developer,
-            MockStep::WriteFilesOnly(vec![
+            MockStep::CrashAfterWriting(vec![
                 ("src/half_done.rs".to_string(), "broken".to_string()),
                 ("README.md".to_string(), "broken".to_string()),
             ]),
@@ -738,6 +738,124 @@ async fn a_failed_attempt_is_rolled_back_before_the_retry() {
     assert!(!repo.root().join("src/half_done.rs").exists());
     let readme = fs::read_to_string(repo.root().join("README.md")).unwrap();
     assert_eq!(readme, "A parser\n");
+    assert!(repo.root().join("src/parser.rs").exists());
+    assert_eq!(repo.changed_files().unwrap(), Vec::<String>::new());
+    // The retry is told why, and where the thrown-away work was saved.
+    let retry = &agent.prompts()[1];
+    assert!(
+        retry.contains("the agent failed: the mock agent crashed"),
+        "{retry}"
+    );
+    assert!(retry.contains("git apply"), "{retry}");
+}
+
+/// The real case behind this test: a note of the user's said "round 3" while
+/// the task was in round 2, the developer wrote round 3 into its handoff, and
+/// both attempts were refused and their work thrown away.
+#[tokio::test]
+async fn a_handoff_for_the_wrong_round_keeps_the_work_and_the_retry_fixes_it() {
+    let (_dir, repo) = new_project();
+    let (store, mut state) = new_task(&repo);
+    state.round = 2;
+    state.stage = Stage::Working(Role::Developer);
+    let agent = MockAgent::new()
+        .then(
+            Role::Developer,
+            MockStep::FinishInRound {
+                round: 3,
+                next: NextStep::To(Role::Architect),
+                files: vec![("src/parser.rs".to_string(), "fn parse() {}".to_string())],
+            },
+        )
+        // Told why, it writes the right round; the code is already there.
+        .then(Role::Developer, approve(Role::Architect))
+        .then(
+            Role::Architect,
+            MockStep::finish(Verdict::NeedsHuman, NextStep::To(Role::Human)),
+        );
+
+    let stop = orchestrator::run(&repo, &store, &mut state, &agent)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        stop,
+        StopReason::WaitingForHuman(WaitReason::RoleAskedForHelp(Role::Architect))
+    );
+    assert_eq!(
+        agent.calls(),
+        [Role::Developer, Role::Developer, Role::Architect]
+    );
+    let retry = &agent.prompts()[1];
+    assert!(
+        retry.contains("handoff is for round 3, but the task is in round 2"),
+        "{retry}"
+    );
+    // The first attempt's work was kept for the retry and committed with its step.
+    assert!(retry.contains("- src/parser.rs"), "{retry}");
+    assert!(repo.root().join("src/parser.rs").exists());
+    assert_eq!(repo.changed_files().unwrap(), Vec::<String>::new());
+    let developer = store
+        .history()
+        .unwrap()
+        .into_iter()
+        .find(|handoff| handoff.role == Role::Developer)
+        .unwrap();
+    assert_eq!((developer.round, developer.verdict), (2, Verdict::Approved));
+    assert!(git_log(&repo)
+        .iter()
+        .any(|line| line.starts_with("task-001 round 2: developer (approved)")));
+    assert!(!store.dir().join("unfinished.json").exists());
+}
+
+#[tokio::test]
+async fn work_without_a_handoff_is_kept_for_the_retry() {
+    let (_dir, repo) = new_project();
+    let (store, mut state) = new_task(&repo);
+    state.stage = Stage::Working(Role::Developer);
+    let agent = MockAgent::new()
+        .then(Role::Developer, MockStep::WriteFilesOnly(half_done()))
+        .then(Role::Developer, developer_finishes());
+
+    orchestrator::run(&repo, &store, &mut state, &agent)
+        .await
+        .unwrap();
+
+    let retry = &agent.prompts()[1];
+    assert!(retry.contains("no valid handoff"), "{retry}");
+    assert!(retry.contains("- src/half_done.rs"), "{retry}");
+    assert!(repo.root().join("src/half_done.rs").exists());
+    assert!(repo.root().join("src/parser.rs").exists());
+    assert_eq!(repo.changed_files().unwrap(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn work_of_a_role_refused_twice_waits_for_the_next_run() {
+    let (_dir, repo) = new_project();
+    let (store, mut state) = new_task(&repo);
+    state.stage = Stage::Working(Role::Developer);
+    let agent = MockAgent::new()
+        .then(Role::Developer, MockStep::WriteFilesOnly(half_done()))
+        .then(Role::Developer, MockStep::WriteGarbage)
+        .then(Role::Developer, developer_finishes());
+
+    let stop = orchestrator::run(&repo, &store, &mut state, &agent)
+        .await
+        .unwrap();
+
+    match &stop {
+        StopReason::RoleFailed { problem, .. } => {
+            assert!(problem.contains("stays in the folder"), "{problem}");
+        }
+        other => panic!("expected RoleFailed, got {other:?}"),
+    }
+    assert!(repo.root().join("src/half_done.rs").exists());
+    // The next run continues from the kept work instead of stopping on it.
+    orchestrator::run(&repo, &store, &mut state, &agent)
+        .await
+        .unwrap();
+    assert!(agent.prompts()[2].contains("- src/half_done.rs"));
+    assert!(!agent.prompts()[2].contains("previous attempt"));
     assert!(repo.root().join("src/parser.rs").exists());
     assert_eq!(repo.changed_files().unwrap(), Vec::<String>::new());
 }

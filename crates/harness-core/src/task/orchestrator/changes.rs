@@ -2,9 +2,10 @@
 //! checked, kept in the folder for the next run, or thrown away (saved as a
 //! patch first, see [`super::patch`]).
 //!
-//! When a limit (time or usage) or the user's «Stop now» stops a role, its
-//! changes stay in the project folder, uncommitted, and `unfinished.json` in
-//! the task's folder records which files they are and a hash of each. The
+//! When a limit (time or usage) or the user's «Stop now» stops a role, or the
+//! agent finished but its handoff was refused, its changes stay in the
+//! project folder, uncommitted, and `unfinished.json` in the task's folder
+//! records which files they are and a hash of each. The
 //! next run of the same role in the same round accepts exactly that dirty
 //! folder and tells the agent to continue; anything else (the user edited a file,
 //! also under `.harness/` without committing it, or committed a change to the
@@ -254,17 +255,19 @@ pub(super) enum AfterFailure {
     Retry(Option<Vec<String>>),
 }
 
-/// After a failed attempt: resumed work stays in the folder, recorded again
-/// (after the checks), and `problem` says so; the next attempt continues
-/// from it. Without resumed work the attempt is thrown away, after its
-/// changes are saved as a patch next to its log (`problem` says where).
+/// After an attempt that was not accepted. With `keep` (the attempt continued
+/// unfinished work, or the agent finished and only its handoff was refused)
+/// the folder's changes stay, recorded as unfinished work (after the checks),
+/// and `problem` says so; the next attempt continues from them. Without
+/// `keep` the attempt is thrown away, after its changes are saved as a patch
+/// next to its log (`problem` says where).
 pub(super) fn after_failure(
     at: RoleAt,
-    resumed: bool,
+    keep: bool,
     failure_logs: &mut Vec<PathBuf>,
     problem: &mut String,
 ) -> Result<AfterFailure, RunError> {
-    if !resumed {
+    if !keep {
         problem.push_str(&save_failed_work(at, failure_logs));
         at.repo.discard_changes()?;
         return Ok(AfterFailure::Retry(None));
