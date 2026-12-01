@@ -159,6 +159,17 @@ pub enum RunError {
          (harness stop) and try again"
     )]
     NotWaiting,
+    /// A note for the working role was given for a task that is not with a
+    /// role (it waits for the user, who decides with notes, or it is done).
+    #[error(
+        "the task is not with a role: it waits for your decision or is done; give your \
+         notes with the decision (harness approve / reject) instead"
+    )]
+    NotWorking,
+    /// A note for the working role was refused (empty or too long); the
+    /// text says why.
+    #[error("{0}")]
+    BadNote(String),
     /// The step to restore the code to has no commit in this branch.
     #[error("step {step} is not in this branch's history; the code cannot be restored to it")]
     NoStepCommit {

@@ -32,6 +32,9 @@ pub struct Context<'a> {
     /// Why this role's previous attempt in this run was not accepted (its
     /// handoff was refused, or the agent failed): the agent fixes that first.
     pub retry_reason: Option<&'a str>,
+    /// The user's note for this role, sent while the task was with it (see
+    /// [`crate::task::orchestrator::note_for_role`]).
+    pub user_note: Option<&'a str>,
 }
 
 /// At most this many unfinished files are named in the prompt.
@@ -72,6 +75,16 @@ fn retry_text(reason: &str) -> String {
     )
 }
 
+/// Told to a role the user left a note for while the task was with it.
+/// It comes after the previous handoff, so it can correct it.
+fn user_note_text(note: &str) -> String {
+    format!(
+        "The user left you a note for this step. It is newer than the notes and \
+         handoffs above; where they disagree, follow the note:\n{}\n\n",
+        crate::text::safe(note.trim())
+    )
+}
+
 /// Builds the whole prompt an agent receives for `role` in this task.
 /// It holds the task, the previous handoff, what the role may change, its skills
 /// and the exact `handoff.json` format, to be written in `output_dir`.
@@ -98,6 +111,9 @@ pub fn build(role: Role, state: &TaskState, context: Context<'_>, output_dir: &P
     }
     if let Some(previous) = context.previous {
         prompt.push_str(&previous_text(previous));
+    }
+    if let Some(note) = context.user_note {
+        prompt.push_str(&user_note_text(note));
     }
     if let Some(task_dir) = output_dir.parent() {
         // Writing into a `String` cannot fail, so `let _ =` ignores the `Result`.
@@ -362,7 +378,45 @@ mod tests {
             skills,
             resumed: None,
             retry_reason: None,
+            user_note: None,
         }
+    }
+
+    #[test]
+    fn the_users_note_comes_after_the_previous_handoff() {
+        let skills = RoleSkills::default();
+        let previous = Handoff {
+            schema_version: crate::task::handoff::SCHEMA_VERSION,
+            task_id: "task-007".into(),
+            round: 2,
+            role: Role::Human,
+            verdict: Verdict::Approved,
+            next_role: NextStep::To(Role::Developer),
+            summary: "Round 3: add signatures".into(),
+            skills_used: vec![],
+            files: vec![],
+            issues: vec![],
+            answer_to: None,
+        };
+        let context = Context {
+            user_note: Some("It is round 2, not 3.\n\x1b[31m"),
+            ..context(Some(&previous), &skills)
+        };
+        let mut state = TaskState::new("task-007", Workflow::Task, DEFAULT_MAX_ROUNDS);
+        state.round = 2;
+
+        let prompt = build(
+            Role::Developer,
+            &state,
+            context,
+            Path::new("/p/.harness/runs/task-007/inbox"),
+        );
+
+        let note = prompt.find("It is round 2, not 3.").expect(&prompt);
+        let handoff = prompt.find("Round 3: add signatures").expect(&prompt);
+        assert!(handoff < note, "{prompt}");
+        assert!(!prompt.contains('\x1b'), "control characters are removed");
+        assert!(!prompt_for(Role::Developer).contains("left you a note"));
     }
 
     #[test]

@@ -33,7 +33,7 @@ const MAX_NOTES_CHARS: usize = 20_000;
 const WORDS_IN_SUMMARY: usize = 300;
 
 /// The line added to every decision made through the server.
-const VIA_MCP: &str = "(Sent through the harness MCP server.)";
+pub(super) const VIA_MCP: &str = "(Sent through the harness MCP server.)";
 
 /// Where the agent saw the task: the decision is refused when it has moved on.
 #[derive(Debug, Clone, Copy)]
@@ -215,7 +215,7 @@ pub(super) fn finish_task(
 
 /// Holds the run lock and finds the task's folder (its own folder in a
 /// project on GitHub, see `branch::enter`), then runs `work` there.
-fn in_task_folder(
+pub(super) fn in_task_folder(
     root: &Path,
     task: &str,
     work: impl FnOnce(Repo, RunLock) -> Result<String, String>,
@@ -228,8 +228,12 @@ fn in_task_folder(
     work(task_repo, lock)
 }
 
-/// Opens the task if it waits for the user where the agent saw it.
-fn open_waiting(repo: Repo, lock: RunLock, task: &str, seen: Seen<'_>) -> Result<Opened, String> {
+/// Opens the task, if it is still where the agent saw it.
+pub(super) fn open_seen(
+    repo: &Repo,
+    task: &str,
+    seen: Seen<'_>,
+) -> Result<(TaskStore, TaskState), String> {
     let (store, state) = TaskStore::open(&repo.runs_dir(), task).map_err(|e| e.to_string())?;
     let steps = store.steps().map_err(|e| e.to_string())?.len();
     let stage_now = stage_text(state.stage);
@@ -241,8 +245,18 @@ fn open_waiting(repo: Repo, lock: RunLock, task: &str, seen: Seen<'_>) -> Result
             safe_line(seen.stage, 100)
         ));
     }
+    Ok((store, state))
+}
+
+/// Opens the task if it waits for the user where the agent saw it.
+fn open_waiting(repo: Repo, lock: RunLock, task: &str, seen: Seen<'_>) -> Result<Opened, String> {
+    let (store, state) = open_seen(&repo, task, seen)?;
     let Stage::WaitingForHuman(reason) = state.stage else {
-        return Err(format!("{task} does not wait for a decision ({stage_now})"));
+        return Err(format!(
+            "{task} does not wait for a decision ({}); a role it is with takes a note \
+             with note_for_role instead",
+            stage_text(state.stage)
+        ));
     };
     Ok(Opened {
         repo,

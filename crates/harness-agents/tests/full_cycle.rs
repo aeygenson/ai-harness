@@ -12,8 +12,8 @@ use harness_core::skills::Skills;
 use harness_core::task::handoff::{Handoff, NextStep, Role, Verdict};
 use harness_core::task::manifest::AgentFacts;
 use harness_core::task::orchestrator::{
-    self, create_task, record_human_decision, GitAfterRole, HumanDecision, RunSetup, StopReason,
-    ATTEMPTS_PER_ROLE, MAX_CHANGE_BYTES,
+    self, create_task, note_for_role, record_human_decision, GitAfterRole, HumanDecision, RunSetup,
+    StopReason, ATTEMPTS_PER_ROLE, MAX_CHANGE_BYTES,
 };
 use harness_core::task::scenario::Workflow;
 use harness_core::task::stop_request::StopRequest;
@@ -806,6 +806,48 @@ async fn a_handoff_for_the_wrong_round_keeps_the_work_and_the_retry_fixes_it() {
         .iter()
         .any(|line| line.starts_with("task-001 round 2: developer (approved)")));
     assert!(!store.dir().join("unfinished.json").exists());
+}
+
+/// A role that failed twice keeps the task (`Working`): the user's note
+/// reaches its next run, and is gone once its step is accepted.
+#[tokio::test]
+async fn the_users_note_reaches_a_role_that_failed_twice() {
+    let (_dir, repo) = new_project();
+    let (store, mut state) = new_task(&repo);
+    state.round = 2;
+    state.stage = Stage::Working(Role::Developer);
+    let wrong_round = || MockStep::FinishInRound {
+        round: 3,
+        next: NextStep::To(Role::Architect),
+        files: vec![("src/parser.rs".to_string(), "fn parse() {}".to_string())],
+    };
+    let agent = MockAgent::new()
+        .then(Role::Developer, wrong_round())
+        .then(Role::Developer, wrong_round())
+        .then(Role::Developer, approve(Role::Architect))
+        .then(
+            Role::Architect,
+            MockStep::finish(Verdict::NeedsHuman, NextStep::To(Role::Human)),
+        );
+    let stop = orchestrator::run(&repo, &store, &mut state, &agent)
+        .await
+        .unwrap();
+    assert!(matches!(stop, StopReason::RoleFailed { .. }), "{stop:?}");
+
+    let role = note_for_role(&repo, &store, &state, "This is round 2, not 3.").unwrap();
+    orchestrator::run(&repo, &store, &mut state, &agent)
+        .await
+        .unwrap();
+
+    assert_eq!(role, Role::Developer);
+    let third = &agent.prompts()[2];
+    assert!(third.contains("This is round 2, not 3."), "{third}");
+    // The work of the refused attempts is still there.
+    assert!(third.contains("- src/parser.rs"), "{third}");
+    assert!(!agent.prompts()[3].contains("This is round 2, not 3."));
+    assert!(!store.dir().join("role-note.json").exists());
+    assert!(repo.root().join("src/parser.rs").exists());
+    assert_eq!(repo.changed_files().unwrap(), Vec::<String>::new());
 }
 
 #[tokio::test]

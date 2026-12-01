@@ -13,7 +13,7 @@ use super::arguments::{
     bool_argument, count_argument, number_argument, optional_text_argument, text_argument,
 };
 use super::decisions::{self, Decide, Seen};
-use super::{actions, read};
+use super::{actions, note, read};
 
 /// How long `wait_for_change` waits when the agent does not say.
 const DEFAULT_WAIT_SECONDS: u64 = 60;
@@ -179,6 +179,17 @@ fn action_definitions(task: &Value) -> Vec<Value> {
             &["task", "seen_steps", "seen_stage", "notes"],
         ),
         action(
+            "note_for_role",
+            "Leaves the user's note for the role a task is with (stage \"working: <role>\"), for example when it failed twice because of a wrong earlier note; that role reads it in its next run, until its step is accepted. Like `harness note`; a newer note replaces the older one. A task waiting for the user takes notes with decide instead. Only with the user's own correction; then call start_run.",
+            &json!({
+                "task": task,
+                "seen_steps": seen_steps,
+                "seen_stage": seen_stage,
+                "note": { "type": "string", "description": "What the role should know, for example a correction of an earlier note." },
+            }),
+            &["task", "seen_steps", "seen_stage", "note"],
+        ),
+        action(
             "finish_task",
             "Accepts the result and finishes the task whenever it waits for the user (usually after the architect's final review handed it over). Only with the user's own words of acceptance, as they wrote them; they are saved in the history.",
             &json!({
@@ -253,6 +264,12 @@ pub(super) fn call(
             let seen = seen_argument(arguments)?;
             let notes = optional_text_argument(arguments, "notes")?.unwrap_or_default();
             return decisions::rethink(folders.root, task, seen, notes).map_err(CallError::Failed);
+        }
+        "note_for_role" => {
+            let task = text_argument(arguments, "task")?;
+            let seen = seen_argument(arguments)?;
+            let words = text_argument(arguments, "note")?;
+            return note::note_for_role(folders.root, task, seen, words).map_err(CallError::Failed);
         }
         "finish_task" => {
             let task = text_argument(arguments, "task")?;
@@ -333,9 +350,10 @@ mod tests {
                 "stop_run",
                 "decide",
                 "rethink",
+                "note_for_role",
                 "finish_task"
             ]
         );
-        assert_eq!(tools.as_array().unwrap().len(), 13);
+        assert_eq!(tools.as_array().unwrap().len(), 14);
     }
 }

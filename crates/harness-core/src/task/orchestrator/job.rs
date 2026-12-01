@@ -11,7 +11,7 @@ use crate::task::routes::ArchitectJob;
 use crate::task::store::{StoreError, TaskStore};
 use crate::task::TaskState;
 
-use super::RunSetup;
+use super::{role_note, RunSetup};
 
 /// What the role's earlier attempts left for this one.
 #[derive(Debug, Clone, Copy)]
@@ -51,6 +51,7 @@ pub(super) fn prepare_job(
         facts.push_str(&rethink::history_text(&steps));
     }
     let skills = setup.skills.for_role(role);
+    let user_note = role_note::read(store, state, role);
     let context = prompt::Context {
         description: &store.description()?,
         previous: steps.last().map(|step| &step.handoff),
@@ -58,6 +59,7 @@ pub(super) fn prepare_job(
         skills: &skills,
         resumed: earlier.resumed,
         retry_reason: earlier.retry_reason,
+        user_note: user_note.as_deref(),
     };
     let prompt = prompt::build(role, state, context, &output_dir);
     let manifest = manifest::build(role, setup.agents, &skills, &prompt);

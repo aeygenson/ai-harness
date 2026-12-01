@@ -35,6 +35,7 @@ mod manual;
 mod patch;
 mod protect;
 mod restore;
+mod role_note;
 mod size;
 mod stop;
 
@@ -44,6 +45,7 @@ pub use create::{
 };
 pub use human::{ask_for_rethink, record_human_decision, HumanDecision};
 pub use manual::continue_stopped;
+pub use role_note::{note_for_role, MAX_ROLE_NOTE_CHARS};
 pub use size::oversized_changes;
 pub use stop::{GitAfterRole, RunError, StopReason};
 
@@ -252,8 +254,10 @@ pub async fn run_watching<A: AgentRunner>(
                 Acceptance::Accepted { handoff, step_dir } => {
                     store.save_log(&step_dir, &outcome.log)?;
                     store.save_manifest(&step_dir, &manifest)?;
-                    // The unfinished work is now part of this step.
+                    // The unfinished work is now part of this step, and the
+                    // user's note for it is used up.
                     changes::remove_record(store)?;
+                    role_note::remove(store)?;
                     repo.commit_all(&commit_message(&handoff))?;
                     accepted = true;
                     step_done = true;

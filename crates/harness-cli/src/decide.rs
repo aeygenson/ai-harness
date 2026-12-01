@@ -1,5 +1,6 @@
 //! `harness approve` and `harness reject`: the user's decision on a task,
-//! which can first bring the code back to an earlier step (`--restore`).
+//! which can first bring the code back to an earlier step (`--restore`);
+//! `harness rethink`; and `harness note` for the role a task is with.
 
 use std::path::{Path, PathBuf};
 
@@ -44,6 +45,14 @@ pub(crate) fn decide(project: &Path, task_id: &str, decision: Decision<'_>) -> R
     // The user's decision is a commit too: it goes on the task's branch, in its folder.
     let repo = enter_task(&repo, task_id)?;
     let (store, mut state) = open_task(&repo, task_id)?;
+    // A task still with a role (it failed twice, or a limit stopped it) takes
+    // no decision; a note reaches that role instead.
+    if let Stage::Working(role) = state.stage {
+        bail!(
+            "{task_id} is with the {role}, not waiting for a decision; leave the {role} a \
+             note for its next run with:\n  harness note {task_id} \"...\""
+        );
+    }
     // Rejecting starts a new round, and recorded unfinished work belongs to
     // this one: it could not be continued any more.
     if verdict == Verdict::Rejected && !orchestrator::unfinished_left(&repo, &store)?.is_empty() {
@@ -121,6 +130,19 @@ pub(crate) fn rethink(project: &Path, task_id: &str, notes: &str) -> Result<()> 
     Ok(())
 }
 
+/// `harness note`: a note for the role the task is with, read by that
+/// role's next run (see `harness_core::task::orchestrator::note_for_role`).
+pub(crate) fn note(project: &Path, task_id: &str, note: &str) -> Result<()> {
+    let repo = open_repo(project)?;
+    let mut lock = RunLock::hold(&repo)?;
+    lock.set_task(task_id)?;
+    let repo = enter_task(&repo, task_id)?;
+    let (store, state) = open_task(&repo, task_id)?;
+    let role = orchestrator::note_for_role(&repo, &store, &state, note)?;
+    println!("Saved. The {role} reads the note in its next run: harness run {task_id}");
+    Ok(())
+}
+
 /// The folder of `step` (`round-01/01-architect`) in the task; an error that
 /// lists the task's steps when there is no such step.
 fn step_dir(store: &TaskStore, task_id: &str, step: &str) -> Result<PathBuf> {
@@ -140,4 +162,37 @@ fn step_dir(store: &TaskStore, task_id: &str, step: &str) -> Result<PathBuf> {
 pub(crate) fn step_name(store: &TaskStore, dir: &Path) -> String {
     let relative = dir.strip_prefix(store.dir()).unwrap_or(dir);
     harness_platform::path::slashed(relative)
+}
+
+#[cfg(test)]
+mod tests {
+    use harness_core::git::Repo;
+
+    use super::*;
+    use crate::{init, new_task};
+
+    #[test]
+    fn a_task_with_a_role_takes_a_note_not_a_decision() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repo::init(dir.path()).unwrap();
+        init(dir.path()).unwrap();
+        // A new task is with the architect.
+        new_task(dir.path(), "task-001", "Build a parser", false).unwrap();
+        let approve = Decision {
+            verdict: Verdict::Approved,
+            to: Some(NextStep::To(Role::Developer)),
+            notes: "go",
+            restore: None,
+        };
+
+        let refused = decide(dir.path(), "task-001", approve).unwrap_err();
+        note(dir.path(), "task-001", "Keep it small.").unwrap();
+
+        assert!(
+            refused.to_string().contains("harness note task-001"),
+            "{refused}"
+        );
+        assert!(repo.runs_dir().join("task-001/role-note.json").exists());
+        assert_eq!(repo.changed_files().unwrap(), Vec::<String>::new());
+    }
 }
