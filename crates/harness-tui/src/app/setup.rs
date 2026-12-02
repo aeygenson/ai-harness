@@ -61,6 +61,7 @@ impl App {
             release_checker: tabs::agents::check_release,
             release_check: None,
             updater: tabs::agents::update_harness,
+            driller: tabs::agents::run_drill,
             github_connector: harness_agents::github::connect,
             github_job: None,
             form: None,

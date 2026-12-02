@@ -13,7 +13,7 @@ use super::arguments::{
     bool_argument, count_argument, number_argument, optional_text_argument, text_argument,
 };
 use super::decisions::{self, Decide, Seen};
-use super::{actions, note, read};
+use super::{actions, drill, note, read};
 
 /// How long `wait_for_change` waits when the agent does not say.
 const DEFAULT_WAIT_SECONDS: u64 = 60;
@@ -103,6 +103,12 @@ pub(super) fn definitions() -> Value {
                 },
             }),
             &["task"],
+        ),
+        tool(
+            "drill",
+            "A fire drill of the harness's brakes, like `harness drill` (a few seconds): a pretend agent misbehaves in a temporary folder (forbidden and protected files, git commit, git settings and hooks, round limit, time limit, Stop now) and each brake must stop it. One line per brake, ✓ or ✗ with the reason. Changes no project and uses no subscription.",
+            &json!({}),
+            &[],
         ),
         tool(
             "read_run_log",
@@ -282,6 +288,7 @@ pub(super) fn call(
             return actions::read_run_log(folders.root, text_argument(arguments, "task")?)
                 .map_err(CallError::Failed);
         }
+        "drill" => return drill::drill(folders.harness).map_err(CallError::Failed),
         "wait_for_change" => {
             let seconds = number_argument(arguments, "seconds")?
                 .unwrap_or(DEFAULT_WAIT_SECONDS)
@@ -354,6 +361,6 @@ mod tests {
                 "finish_task"
             ]
         );
-        assert_eq!(tools.as_array().unwrap().len(), 14);
+        assert_eq!(tools.as_array().unwrap().len(), 15);
     }
 }

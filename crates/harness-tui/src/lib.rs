@@ -42,7 +42,7 @@ mod ui;
 use crate::ui::message::Message;
 use harness_agents::install::tools::ToolStatus;
 use tabs::agents::{
-    AgentChecker, AgentsTab, Installer, JobEvent, ReleaseChecker, ToolChecker, Updater,
+    AgentChecker, AgentsTab, Driller, Installer, JobEvent, ReleaseChecker, ToolChecker, Updater,
 };
 use tabs::mcp::McpTab;
 use tabs::plugins::PluginsTab;
@@ -368,6 +368,8 @@ struct App {
     release_check: Option<mpsc::Receiver<Result<Option<String>, String>>>,
     /// Installs the newer harness; tests give a fake one.
     updater: Updater,
+    /// Runs the fire drill (`harness drill`); tests give a fake one.
+    driller: Driller,
     /// Puts a project on GitHub; tests give a fake one.
     github_connector: GitHubConnector,
     /// The answer of that, while it runs.

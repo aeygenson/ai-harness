@@ -114,6 +114,7 @@ next. The harness then **trusts, but verifies**:
 | **Retrospective** | `harness retro` counts what happened across tasks (rounds, rejections, repeated issues, unused skills) without AI, then can ask an agent to propose skill changes that you approve one by one. It also lists the actions each role was refused; you can let the security role run one more check yourself. |
 | **Drive it from your own AI** | `harness mcp-serve` is an MCP server: connect Claude Code, Codex, Gemini or any agent that speaks MCP, ask what your tasks are doing and why, and let it create, start and stop tasks. Approvals stay yours. |
 | **Agent manager** | Install, update, remove and sign in to agents from the Agents tab. `harness doctor` checks that Git, Node.js and at least one agent are ready. |
+| **Fire drill for the brakes** | `harness drill`, «Fire drill (d)» on the Agents tab or the MCP tool `drill` makes a pretend agent misbehave in a temporary folder (forbidden and protected files, its own git commit, git settings and hooks, the round limit, the time limit, «Stop now») and checks that each brake stops it on this computer. A few seconds; no project or subscription is touched. Run it after an update and on a new computer. |
 | **Triage** | The Tasks tab's «Triage (t)» button or `harness triage <task>` starts your own Claude Code, Codex or Cursor with a ready playbook: it reads the task's logs and handoffs, names the cause and the next command, and drafts a GitHub issue for a harness bug. It changes nothing until you agree. |
 | **A folder per task** | In a project on GitHub every task gets its own branch and its own git worktree next to the project (`app.tasks/task-003`), so your folder never changes branch while the roles work. |
 | **Restore code to a step** | When a task waits for you, «↶ Restore code here (b)» on an earlier step, or `harness reject <task> --to <role> --restore round-01/01-architect`, brings the code back to how it was after that step as a new commit (history kept), then sends the task to the role with your note. |
@@ -250,6 +251,6 @@ and checks keep it honest, and a person stays in charge of the decisions that ma
 
 ## Status
 
-Version 0.10.0. The core flow, six agents (Cursor CLI and the ACP agent are new and not yet tried live; Gemini CLI is hidden because Google no longer serves it with a personal login), the TUI, MCP, plugins, retrospectives and the
+Version 0.11.0. The core flow, six agents (Cursor CLI and the ACP agent are new and not yet tried live; Gemini CLI is hidden because Google no longer serves it with a personal login), the TUI, MCP, plugins, retrospectives and the
 installers all work and are used on Linux. macOS and Windows pass CI; live testing on
 those systems is in progress.

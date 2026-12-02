@@ -149,6 +149,10 @@ impl Env {
         app.updater = |tx| {
             let _ = tx.send(JobEvent::Done(Err("no updates in tests".into())));
         };
+        // The real one starts the program under test, which is not `harness`.
+        app.driller = |tx| {
+            let _ = tx.send(JobEvent::Done(Err("no drill in tests".into())));
+        };
         app
     }
 

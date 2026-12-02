@@ -6,11 +6,13 @@
 //! role (check, OAuth sign-in, the web bridge, the registry), and `install/` the agent
 //! catalog, saved logins and model lists. The single files are shared by all of them;
 //! `github` runs the GitHub CLI; `triage` starts the user's own agent to find
-//! out why a task went wrong.
+//! out why a task went wrong; `drill` pulls the harness's brakes on purpose to
+//! check that they work.
 
 pub mod adapters;
 pub mod agent_home;
 pub mod build;
+pub mod drill;
 pub mod github;
 pub mod install;
 pub mod launcher;

@@ -151,6 +151,8 @@ pub enum ButtonId {
     AgentSignIn,
     /// «Update Harness», on the Agents tab, in the top bar and in the start window.
     HarnessUpdate,
+    /// «Fire drill» on the Agents tab: checks that the harness's brakes work.
+    Drill,
     /// «Start»: closes the start window.
     CloseSplash,
     /// The start window's box «Show this window at start».

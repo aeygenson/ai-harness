@@ -175,6 +175,18 @@ pub(crate) enum Command {
     /// and agents, with what to do about anything missing; inside a project
     /// also whether Security checks the work with another agent or model.
     Doctor,
+    /// Fire drill: make a pretend agent misbehave in a temporary folder and
+    /// check that the harness's brakes stop it (forbidden and protected
+    /// files, git commit, git settings and hooks, round limit, time limit,
+    /// «Stop now»). Touches no project and uses no subscription.
+    Drill,
+    /// Used by `harness drill`: the pretend agent of its process drills.
+    #[command(name = "drill-agent", hide = true)]
+    DrillAgent {
+        heartbeat: PathBuf,
+        #[arg(long)]
+        helper: bool,
+    },
     /// Update the harness to the newest release from GitHub (built from source:
     /// pull and rebuild its git folder); with --check, only say whether there
     /// is a newer one. The installer is needed only for the first install.

@@ -182,11 +182,10 @@ impl App {
         std::thread::spawn(move || updater(&tx));
         self.agents.job = Some(Job {
             name: HARNESS_NAME,
-            action: harness_agents::install::catalog::Action::Update,
+            kind: super::JobKind::HarnessUpdate,
             command: "harness update".to_string(),
             lines: Vec::new(),
             done: None,
-            harness: true,
         });
         self.install_events = Some(rx);
         self.message = Some(Message::info(
