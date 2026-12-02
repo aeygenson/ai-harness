@@ -93,14 +93,7 @@ impl App {
                     self.retro_action(action);
                 }
             }
-            Tab::Agents => match code {
-                KeyCode::Char('c') => self.press(ButtonId::AgentsCheck),
-                KeyCode::Char('i') | KeyCode::Enter => self.press(ButtonId::AgentRun),
-                KeyCode::Delete => self.press(ButtonId::AgentRemove),
-                KeyCode::Char('l') => self.press(ButtonId::AgentSignIn),
-                KeyCode::Char('u') => self.press(ButtonId::HarnessUpdate),
-                code => self.agents.on_key(code),
-            },
+            Tab::Agents => self.agents_key(code),
             Tab::Projects => match code {
                 KeyCode::Enter => self.press(ButtonId::UseProject),
                 KeyCode::Char('n') => self.press(ButtonId::NewProject),
@@ -109,6 +102,19 @@ impl App {
                 KeyCode::Char('g') => self.press(ButtonId::ConnectGitHub),
                 code => self.projects.on_key(code),
             },
+        }
+    }
+
+    /// A key on the Agents tab: its buttons, then moving in its lists.
+    fn agents_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char('c') => self.press(ButtonId::AgentsCheck),
+            KeyCode::Char('i') | KeyCode::Enter => self.press(ButtonId::AgentRun),
+            KeyCode::Delete => self.press(ButtonId::AgentRemove),
+            KeyCode::Char('l') => self.press(ButtonId::AgentSignIn),
+            KeyCode::Char('u') => self.press(ButtonId::HarnessUpdate),
+            KeyCode::Char('d') => self.press(ButtonId::Drill),
+            code => self.agents.on_key(code),
         }
     }
 }

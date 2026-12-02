@@ -22,6 +22,7 @@
 //! harness retro apply 004 1 3          apply proposals 1 and 3
 //! harness tui                          full-screen window: tasks, settings, projects
 //! harness doctor                       is everything the harness needs installed?
+//! harness drill                        check that the brakes stop a misbehaving agent
 //! harness update                       install the newest release (--check: only look)
 //! harness mcp-serve                    let an AI agent watch and drive the tasks (MCP server)
 //! ```
@@ -30,6 +31,7 @@ mod catalogs;
 mod cli;
 mod decide;
 mod doctor;
+mod drill;
 mod info;
 mod login;
 mod retro;
@@ -59,6 +61,7 @@ use crate::cli::{
     TaskCommand,
 };
 use crate::decide::{decide, Decision};
+use crate::drill::drill;
 use crate::info::{agents, models};
 use crate::login::login;
 use crate::retro::{retro, retro_apply, retro_show};
@@ -123,6 +126,10 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Command::Doctor => doctor::doctor(project),
+        Command::Drill => drill().await,
+        Command::DrillAgent { heartbeat, helper } => {
+            std::process::exit(harness_agents::drill::act_as_agent(&heartbeat, helper))
+        }
         Command::Update { check } => update::update(check),
         Command::Tui { pin: false } => {
             // Inside a project it opens that project, anywhere else the last one.

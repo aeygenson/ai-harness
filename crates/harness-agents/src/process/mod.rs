@@ -63,11 +63,11 @@ pub struct Finished {
 
 /// How [`run`] starts its message when the time limit stopped the agent;
 /// [`failed`] reads it to report [`RunEnd::TimedOut`].
-const TIMED_OUT: &str = "timed out after";
+pub(crate) const TIMED_OUT: &str = "timed out after";
 
 /// How [`run`] starts its message when the user pressed «Stop now»; [`failed`]
 /// reads it to report [`RunEnd::StoppedByUser`].
-const STOPPED_BY_USER: &str = "stopped by the user";
+pub(crate) const STOPPED_BY_USER: &str = "stopped by the user";
 
 /// How often [`run`] looks whether the user pressed «Stop now». The button is
 /// pressed in another thread; looking five times a second is quick enough

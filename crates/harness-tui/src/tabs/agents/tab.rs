@@ -32,17 +32,26 @@ pub struct AgentsTab {
     pub release: HarnessRelease,
 }
 
-/// An install or update command, started from the tab.
+/// A command started from the tab, with what it printed.
 #[derive(Debug)]
 pub struct Job {
     pub name: &'static str,
-    pub action: Action,
+    pub kind: JobKind,
     pub command: String,
     pub lines: Vec<String>,
     /// `None` while it runs.
     pub done: Option<Result<(), String>>,
-    /// The job updates the harness itself, not an agent.
-    pub harness: bool,
+}
+
+/// What a [`Job`] does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobKind {
+    /// Installs, updates or removes an agent or another program.
+    Agent(Action),
+    /// Updates the harness itself.
+    HarnessUpdate,
+    /// The fire drill of the harness's brakes (`harness drill`).
+    Drill,
 }
 
 /// The most lines of a command's output kept.
@@ -51,6 +60,22 @@ const KEEP_LINES: usize = 500;
 impl Job {
     pub fn running(&self) -> bool {
         self.done.is_none()
+    }
+
+    /// The translation key of the job's title: running, done or failed.
+    pub fn status_key(&self) -> &'static str {
+        match (self.kind, &self.done) {
+            (JobKind::Drill, None) => "agents.drill_running",
+            (JobKind::Drill, Some(Ok(()))) => "agents.drill_passed",
+            (JobKind::Drill, Some(Err(_))) => "agents.drill_failed",
+            (_, None) => "agents.job_running",
+            (_, Some(Err(_))) => "agents.job_failed",
+            (JobKind::Agent(Action::Install), Some(Ok(()))) => "agents.job_installed",
+            (JobKind::Agent(Action::Update) | JobKind::HarnessUpdate, Some(Ok(()))) => {
+                "agents.job_updated"
+            }
+            (JobKind::Agent(Action::Remove), Some(Ok(()))) => "agents.job_removed",
+        }
     }
 
     pub fn push(&mut self, line: String) {

@@ -636,3 +636,68 @@ fn a_harness_built_from_its_git_folder_is_pulled_and_built() {
     let folder = env.code.path().display().to_string();
     assert!(form.text.contains(&folder), "{}", form.text);
 }
+
+/// The Agents tab with a fake drill: `failed` makes one brake fail.
+fn drill_app(env: &Env, failed: bool) -> App {
+    let mut app = env.app(env.code.path());
+    app.agent_checker = fake_agents;
+    app.driller = if failed {
+        |tx| {
+            let _ = tx.send(JobEvent::Line("✗ the agent plants a git hook: left".into()));
+            let _ = tx.send(JobEvent::Done(Err("1 of 8 brakes did not work".into())));
+        }
+    } else {
+        |tx| {
+            let _ = tx.send(JobEvent::Line("✓ the agent makes a git commit".into()));
+            let _ = tx.send(JobEvent::Done(Ok(())));
+        }
+    };
+    key(&mut app, KeyCode::Char('8'));
+    wait_for_agents(&mut app);
+    app
+}
+
+#[test]
+fn the_fire_drill_button_shows_each_brake_and_the_end() {
+    // Arrange
+    let env = Env::new();
+    let mut app = drill_app(&env, false);
+
+    // Act: the button, clicked.
+    click(&mut app, "Fire drill");
+    assert_eq!(
+        app.agents.job.as_ref().unwrap().kind,
+        crate::tabs::agents::JobKind::Drill
+    );
+    wait_for_agents(&mut app);
+
+    // Assert
+    let (message, problem) = shown(&app);
+    assert!(!problem);
+    assert_eq!(message, "Fire drill: every brake works");
+    let text = screen_of_width(&mut app, 160);
+    for part in ["$ harness drill", "✓ the agent makes a git commit"] {
+        assert!(text.contains(part), "missing {part:?} in:\n{text}");
+    }
+}
+
+#[test]
+fn a_failed_brake_of_the_drill_is_shown_as_a_problem() {
+    let env = Env::new();
+    let mut app = drill_app(&env, true);
+
+    // The key does what the button does.
+    key(&mut app, KeyCode::Char('d'));
+    wait_for_agents(&mut app);
+
+    let (message, problem) = shown(&app);
+    assert!(problem);
+    assert!(message.contains("a brake did not work"), "{message}");
+    let text = screen_of_width(&mut app, 160);
+    for part in [
+        "✗ the agent plants a git hook",
+        "1 of 8 brakes did not work",
+    ] {
+        assert!(text.contains(part), "missing {part:?} in:\n{text}");
+    }
+}

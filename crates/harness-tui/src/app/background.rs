@@ -93,11 +93,10 @@ impl App {
         std::thread::spawn(move || installer(&line, &tx));
         self.agents.job = Some(agents::Job {
             name,
-            action,
+            kind: agents::JobKind::Agent(action),
             command,
             lines: Vec::new(),
             done: None,
-            harness: false,
         });
         self.install_events = Some(rx);
         self.message = Some(Message::info(
@@ -107,7 +106,6 @@ impl App {
 
     /// Takes the lines of a running install or update, and its end.
     fn take_install_events(&mut self) {
-        use harness_agents::install::catalog::Action;
         let mut finished = None;
         if let Some(rx) = &self.install_events {
             loop {
@@ -134,17 +132,13 @@ impl App {
         };
         self.install_events = None;
         if let Some(job) = &mut self.agents.job {
-            let key = match (&result, job.action) {
-                (Err(_), _) => "agents.job_failed",
-                (Ok(()), Action::Install) => "agents.job_installed",
-                (Ok(()), Action::Update) => "agents.job_updated",
-                (Ok(()), Action::Remove) => "agents.job_removed",
-            };
-            let mut text = self.tr.f(key, &[("name", &job.name)]);
+            job.done = Some(result.clone());
+            let mut text = self.tr.f(job.status_key(), &[("name", &job.name)]);
             // The new harness runs only after a restart: say so, and stop offering it.
             let release = &mut self.agents.release;
             let version = release.available().map(str::to_string);
-            if let (true, Ok(()), Some(version)) = (job.harness, &result, version) {
+            let updated_harness = job.kind == agents::JobKind::HarnessUpdate;
+            if let (true, Ok(()), Some(version)) = (updated_harness, &result, version) {
                 text = self
                     .tr
                     .f("agents.harness_updated", &[("version", &version)]);
@@ -155,7 +149,6 @@ impl App {
             } else {
                 Message::info(text)
             });
-            job.done = Some(result);
         }
         // See what is installed now.
         self.check_agents();
