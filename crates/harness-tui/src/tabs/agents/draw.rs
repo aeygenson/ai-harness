@@ -63,6 +63,7 @@ impl AgentsTab {
                     ButtonId::HarnessUpdate,
                     self.harness_update().is_some(),
                 ),
+                (tr.t("agents.run_drill"), ButtonId::Drill, !running),
             ],
         );
         let [left, right] =
@@ -253,14 +254,7 @@ fn any_acp_details(status: &Status, tr: &I18n) -> Vec<Line<'static>> {
 
 /// The output of the install or update: the last lines that fit, and how it ended.
 fn draw_job(frame: &mut Frame, area: Rect, job: &Job, tr: &I18n) {
-    let key = match (job.action, &job.done) {
-        (_, None) => "agents.job_running",
-        (Action::Install, Some(Ok(()))) => "agents.job_installed",
-        (Action::Update, Some(Ok(()))) => "agents.job_updated",
-        (Action::Remove, Some(Ok(()))) => "agents.job_removed",
-        (_, Some(Err(_))) => "agents.job_failed",
-    };
-    let title = format!(" {} ", tr.f(key, &[("name", &job.name)]));
+    let title = format!(" {} ", tr.f(job.status_key(), &[("name", &job.name)]));
     let inner_height = usize::from(area.height.saturating_sub(2));
     let mut lines: Vec<Line> = vec![Line::styled(format!("$ {}", job.command), theme::accent())];
     if let Some(Err(error)) = &job.done {

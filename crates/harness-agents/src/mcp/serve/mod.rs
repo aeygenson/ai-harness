@@ -12,6 +12,7 @@
 mod actions;
 mod arguments;
 mod decisions;
+mod drill;
 mod note;
 mod read;
 mod tools;
@@ -62,7 +63,9 @@ and acp: any agent that speaks the Agent Client Protocol, such as OpenCode, star
 command in [acp] of harness.toml (for example command = \"opencode\", args = [\"acp\"]); it \
 uses its own login and model. Gemini CLI is hidden: Google no longer serves it with a \
 personal login, so suggest antigravity instead. This server does not change settings: the \
-person picks agents on the Roles tab of `harness tui` or in harness.toml.";
+person picks agents on the Roles tab of `harness tui` or in harness.toml. To check that the \
+harness's brakes work on this computer (after an update, on a new computer, before a long \
+unattended run), call drill: a fire drill in a temporary folder that takes a few seconds.";
 
 /// The MCP server for one project.
 #[derive(Debug, Clone)]
