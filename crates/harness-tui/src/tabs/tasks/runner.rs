@@ -70,6 +70,14 @@ pub enum Request {
     },
     /// A role stopped part-way (a limit, a failure): run the task again.
     Continue(String),
+    /// The same, with the user's note for the role the task is with (see
+    /// `harness_core::task::orchestrator::note_for_role`), saved first.
+    Note {
+        task: String,
+        /// Where the task stood when the user wrote it, as in `Decide`.
+        seen: Stage,
+        note: String,
+    },
     /// Send the done task to GitHub again (the last try failed).
     Publish(String),
     /// Merge the done task's pull request and bring the work into the folder.
@@ -345,6 +353,7 @@ fn task_of(request: &Request) -> Option<&str> {
         Request::New(_) => None,
         Request::Decide { task, .. }
         | Request::Rethink { task, .. }
+        | Request::Note { task, .. }
         | Request::Continue(task)
         | Request::Publish(task)
         | Request::Merge(task) => Some(task),
@@ -412,6 +421,18 @@ fn open_task(
                 ));
             }
             orchestrator::ask_for_rethink(task_repo, &store, &mut state, &notes)
+                .map_err(|e| e.to_string())?;
+            (store, state)
+        }
+        Request::Note { task, seen, note } => {
+            let (store, state) = TaskStore::open(&runs, &task).map_err(|e| e.to_string())?;
+            if state.stage != seen {
+                return Err(format!(
+                    "{task} has moved on in its branch {}; look at it again and write the note",
+                    branch::task_branch(&task)
+                ));
+            }
+            orchestrator::note_for_role(task_repo, &store, &state, &note)
                 .map_err(|e| e.to_string())?;
             (store, state)
         }
@@ -500,6 +521,11 @@ mod tests {
         };
         assert!(runs_roles(&Request::New("Do it".into())));
         assert!(runs_roles(&Request::Continue("task-001".into())));
+        assert!(runs_roles(&Request::Note {
+            task: "task-001".into(),
+            seen: Stage::Working(Role::Developer),
+            note: "Round 2".into(),
+        }));
         assert!(runs_roles(&decide(NextStep::To(Role::Developer))));
         assert!(!runs_roles(&decide(NextStep::Done)));
         assert!(!runs_roles(&Request::Publish("task-001".into())));

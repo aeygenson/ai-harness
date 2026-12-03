@@ -2119,3 +2119,77 @@ fn the_user_asks_for_a_rethink_and_a_new_approach_goes_to_the_architect_by_defau
     assert!(text.contains("waiting: approve a new approach"), "{text}");
     assert!(text.contains(" To: architect ▾ "), "{text}");
 }
+
+/// A developer that asks the user for help at once.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a fake must match the `Builder` function type"
+)]
+fn developer_asks(
+    _: &harness_core::config::Config,
+    _: &Path,
+) -> Result<harness_agents::Team, harness_agents::build::BuildError> {
+    Ok(team_with_developer(MockStep::finish(
+        Verdict::NeedsHuman,
+        NextStep::To(Role::Human),
+    )))
+}
+
+#[test]
+fn text_for_a_task_still_with_a_role_is_saved_as_its_note_before_it_runs() {
+    use harness_core::task::{Stage, WaitReason};
+    let env = Env::new();
+    let (root, mut app) = developer_next(&env, developer_asks);
+    let text = screen(&mut app);
+    assert!(
+        text.contains("Write here a note for the developer"),
+        "{text}"
+    );
+    assert!(text.contains(" To: Continue: developer ▾ "), "{text}");
+
+    click(&mut app, "Write here");
+    type_text(&mut app, "It is round 1");
+    let text = screen(&mut app);
+    assert!(
+        text.contains(" To: Continue: developer + your note ▾ "),
+        "{text}"
+    );
+    send(&mut app);
+    wait(&mut app);
+
+    assert_eq!(
+        stage(&app),
+        Stage::WaitingForHuman(WaitReason::RoleAskedForHelp(Role::Developer))
+    );
+    assert!(git_log(&root).contains(&"task-001 round 1: note for the developer".to_string()));
+    // The developer's step was accepted: the note is used up.
+    assert!(!root.join(".harness/runs/task-001/role-note.json").exists());
+}
+
+#[test]
+fn a_note_to_a_stopped_role_goes_through_its_name() {
+    use harness_core::task::{Stage, WaitReason};
+    let env = Env::new();
+    let (root, mut app) = developer_next(&env, developer_asks);
+    let repo = Repo::open(&root).unwrap();
+    let (store, mut state) = TaskStore::open(&repo.runs_dir(), "task-001").unwrap();
+    let stopped = Stage::WaitingForHuman(WaitReason::StoppedByUser(Role::Developer));
+    store.save_stage(&mut state, stopped).unwrap();
+    repo.commit_all("stopped").unwrap();
+    app.reload_all();
+
+    click(&mut app, " To: developer ▾ ");
+    click(&mut app, "Continue: developer");
+    click(&mut app, "Write here");
+    type_text(&mut app, "Keep it small");
+    send(&mut app);
+
+    let (message, problem) = shown(&app);
+    assert!(problem);
+    assert!(
+        message.contains("A note to the stopped developer goes with «developer» in «To»"),
+        "{message}"
+    );
+    assert_eq!(stage(&app), stopped);
+    assert!(!root.join(".harness/runs/task-001/role-note.json").exists());
+}

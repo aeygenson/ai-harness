@@ -6,7 +6,8 @@ use ratatui::text::Line;
 use ratatui::widgets::{ListItem, Paragraph};
 use ratatui::Frame;
 
-use harness_core::task::handoff::MAX_REASON_CHARS;
+use harness_core::task::handoff::{Role, MAX_REASON_CHARS};
+use harness_core::task::Stage;
 use harness_core::text;
 
 use super::choice::{Choice, Menu, MORE_ROUNDS};
@@ -33,6 +34,27 @@ impl TasksTab {
         }
     }
 
+    /// The note for a role the task is with: the role, when «To» continues
+    /// a task that is still with it (it failed, or a limit stopped it).
+    pub(super) fn note_role(&self) -> Option<Role> {
+        let stage = self.current().map(|t| t.state.stage);
+        match (self.choice, stage) {
+            (Choice::Continue(role), Some(Stage::Working(_))) => Some(role),
+            _ => None,
+        }
+    }
+
+    /// The label of «To»: once text is typed, «Continue» on a task still with
+    /// a role says the text goes to that role as a note.
+    fn to_label(&self, tr: &I18n) -> String {
+        match self.note_role() {
+            Some(role) if !self.input.trim().is_empty() => {
+                tr.f("tasks.choice_continue_note", &[("role", &role)])
+            }
+            _ => Self::choice_label(self.choice, tr),
+        }
+    }
+
     /// The message box: several lines of text, «To ▾», «✗ Clear» and «Send».
     pub(super) fn draw_input(&self, frame: &mut Frame, area: Rect, hits: &mut Hits, tr: &I18n) {
         let title = tr.t("tasks.input_title");
@@ -45,11 +67,7 @@ impl TasksTab {
         }
 
         // The buttons on the bottom row, on the right.
-        let to = format!(
-            "{} {} ▾",
-            tr.t("tasks.to"),
-            Self::choice_label(self.choice, tr)
-        );
+        let to = format!("{} {} ▾", tr.t("tasks.to"), self.to_label(tr));
         // A run of another window: nothing is started here until it ends.
         let elsewhere = self
             .elsewhere
