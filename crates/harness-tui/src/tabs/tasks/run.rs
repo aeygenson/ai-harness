@@ -94,7 +94,9 @@ impl TasksTab {
                 seen: stage,
                 notes,
             },
-            (Choice::Continue(_), Some((task, _))) => Request::Continue(task),
+            (Choice::Continue(role), Some((task, stage))) => {
+                continue_request(role, task, stage, notes, tr)?
+            }
             (Choice::Publish, Some((task, _))) => Request::Publish(task),
             (Choice::Merge, Some((task, _))) => Request::Merge(task),
         };
@@ -203,6 +205,31 @@ fn waiting_text(reason: WaitReason, task: &str, tr: &I18n) -> Message {
         }
         WaitReason::StoppedByUser(r) => {
             Message::info(tr.f("tasks.stop_by_user", &[("task", task), ("role", &role(r))]))
+        }
+    }
+}
+
+/// «Continue»: runs the task again. Typed text on a task still with a
+/// role is that role's note for its next run (saved first); a role the user
+/// stopped takes a note as a decision instead, through its own name in «To».
+fn continue_request(
+    role: Role,
+    task: String,
+    stage: Stage,
+    notes: String,
+    tr: &I18n,
+) -> Result<Request, String> {
+    if notes.is_empty() {
+        return Ok(Request::Continue(task));
+    }
+    match stage {
+        Stage::Working(_) => Ok(Request::Note {
+            task,
+            seen: stage,
+            note: notes,
+        }),
+        Stage::WaitingForHuman(_) | Stage::Done => {
+            Err(tr.f("tasks.note_needs_role", &[("role", &role)]))
         }
     }
 }

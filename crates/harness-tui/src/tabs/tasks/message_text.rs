@@ -112,7 +112,11 @@ impl TasksTab {
     pub(super) fn draw_input_text(&self, frame: &mut Frame, field: Rect, area: Rect, tr: &I18n) {
         let typing = self.focus == Focus::Input;
         if self.input.is_empty() && !typing {
-            let hint = Line::styled(format!(" {}", tr.t("tasks.input_hint")), theme::dim());
+            let hint = match self.note_role() {
+                Some(role) => tr.f("tasks.input_hint_note", &[("role", &role)]),
+                None => tr.t("tasks.input_hint").to_string(),
+            };
+            let hint = Line::styled(format!(" {hint}"), theme::dim());
             frame.render_widget(Paragraph::new(hint), field);
             self.input_scroll.seen.set(Seen {
                 lines: 1,
