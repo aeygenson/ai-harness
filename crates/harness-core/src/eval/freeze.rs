@@ -7,14 +7,14 @@
 //! cannot read how the step really went.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use super::files::{broken, io_error, read};
 use super::plan::Plan;
 use super::{finished_step, EvalError, EVALS_DIR};
-use crate::config::CONFIG_FILE;
+use crate::config::{Config, CONFIG_FILE};
 use crate::git::{Repo, HARNESS_DIR};
-use crate::plugins::copy_dir;
+use crate::plugins::{copy_dir, relative_path};
 use crate::skills::SKILLS_DIR;
 use crate::task::handoff::{Handoff, Role};
 
@@ -61,8 +61,9 @@ pub fn find(repo: &Repo, plan: &Plan) -> Result<Frozen, EvalError> {
 }
 
 /// A fresh copy of the frozen start in `into` (an empty folder), with the
-/// project's current `harness.toml` and skills: those are the text an eval
-/// checks. Other evals are left out. Everything is committed, so the role
+/// project's current `harness.toml`, skills and plugin folders: those are
+/// the text an eval checks, and a plugin added after the step must be there
+/// for the settings to load. Other evals are left out. Everything is committed, so the role
 /// starts on a clean folder as in a real run.
 ///
 /// # Errors
@@ -84,9 +85,34 @@ pub fn copy(frozen: &Frozen, project: &Path, into: &Path) -> Result<Repo, EvalEr
     if my_skills.is_dir() {
         copy_dir(&my_skills, &skills).map_err(|source| io_error(&skills, source))?;
     }
+    copy_plugins(&mine, project, into)?;
     remove_dir(&theirs.join(EVALS_DIR))?;
     copy.commit_all("harness eval: the project's current settings and skills")?;
     Ok(copy)
+}
+
+/// Puts the folder of every plugin in the project's `harness.toml` into the
+/// copy as it is in the project now.
+fn copy_plugins(harness_dir: &Path, project: &Path, into: &Path) -> Result<(), EvalError> {
+    if !harness_dir.join(CONFIG_FILE).is_file() {
+        return Ok(());
+    }
+    let config = Config::load(harness_dir)?;
+    for (name, plugin) in &config.plugins {
+        let relative = relative_path(name, plugin);
+        // Only folders inside the project; loading the settings refuses others.
+        let inside = Path::new(&relative)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+        let from = project.join(&relative);
+        if !inside || !from.is_dir() {
+            continue;
+        }
+        let to = into.join(&relative);
+        remove_dir(&to)?;
+        copy_dir(&from, &to).map_err(|source| io_error(&to, source))?;
+    }
+    Ok(())
 }
 
 /// Removes `dir` with everything in it; nothing to do when it is not there.
