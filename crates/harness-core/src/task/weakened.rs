@@ -9,13 +9,17 @@
 //! skipping a test can be right. The next role gets the signs as facts and
 //! decides (see [`crate::task::facts`]).
 //!
+//! Things a step left behind are listed with them: temporary debug output,
+//! another git repository, build output (see [`crate::task::leftovers`]).
+//!
 //! The patterns cover several languages, because the harness works on
 //! projects of any kind. They are plain text matches, not a parser.
 
 use std::fmt;
 use std::path::Path;
 
-use crate::task::permissions;
+use crate::task::diff::{parse, FileDiff};
+use crate::task::{leftovers, permissions};
 
 /// Added text that skips or disables a test.
 const SKIP_PATTERNS: &[&str] = &[
@@ -68,6 +72,10 @@ const UNFINISHED_PATTERNS: &[&str] = &[
     "except: pass", // Python
 ];
 
+/// The tag the developer's skill asks for on temporary debug output
+/// (`DEBUG-a4f2`), so one search finds what was left.
+const DEBUG_PATTERNS: &[&str] = &["DEBUG-"];
+
 /// Files whose names end like this are documents, not code: a design or a
 /// skill that *mentions* `.skip(` is not a skipped test.
 const DOCUMENT_ENDINGS: &[&str] = &[".md", ".markdown", ".txt", ".rst", ".adoc"];
@@ -88,6 +96,13 @@ pub enum Kind {
     CheckSilenced,
     /// A stub or an empty error handler was added.
     Unfinished,
+    /// Temporary debug output with its `DEBUG-` tag is still there.
+    DebugOutputLeft,
+    /// Another git repository (a folder with its own `.git`) was added.
+    NestedRepository,
+    /// Files a build or a package manager makes were committed
+    /// (`target/`, `node_modules/` ...); the path is the folder.
+    BuildOutput,
 }
 
 impl fmt::Display for Kind {
@@ -98,6 +113,9 @@ impl fmt::Display for Kind {
             Kind::FewerAssertions => "assertions removed",
             Kind::CheckSilenced => "check silenced",
             Kind::Unfinished => "unfinished code",
+            Kind::DebugOutputLeft => "debug output left",
+            Kind::NestedRepository => "another git repository added",
+            Kind::BuildOutput => "build output committed",
         };
         f.write_str(text)
     }
@@ -111,33 +129,31 @@ pub struct Sign {
     /// The file inside the project, with `/`.
     pub path: String,
     /// How many lines of the diff show it (removed lines for
-    /// [`Kind::FewerAssertions`], 1 for a deleted file).
+    /// [`Kind::FewerAssertions`], 1 for a deleted file or a repository,
+    /// files for [`Kind::BuildOutput`]).
     pub lines: usize,
 }
 
-/// What the diff did to one file.
-#[derive(Debug, Default)]
-struct FileDiff {
-    path: String,
-    deleted: bool,
-    added: Vec<String>,
-    removed: Vec<String>,
-}
-
-/// All signs of weakened checks in `patch`, a unified diff as
-/// [`crate::git::Repo::patch_of_commit_adding`] returns it. Files under
-/// `skip_folder` (the harness's own records) and documents are left out.
+/// All signs of weakened checks and of things left behind in `patch`, a
+/// unified diff as [`crate::git::Repo::patch_of_commit_adding`] returns it.
+/// Files under `skip_folder` (the harness's own records) are left out, and
+/// documents are not searched for patterns.
 pub fn signs(patch: &str, skip_folder: &str) -> Vec<Sign> {
-    let files: Vec<FileDiff> = parse(patch)
+    let all: Vec<FileDiff> = parse(patch)
         .into_iter()
-        .filter(|file| !Path::new(&file.path).starts_with(skip_folder) && !is_document(&file.path))
+        .filter(|file| !Path::new(&file.path).starts_with(skip_folder))
         .collect();
-    let mut signs = Vec::new();
+    let mut signs = leftovers::signs(&all);
+    let files: Vec<FileDiff> = all
+        .into_iter()
+        .filter(|file| !is_document(&file.path))
+        .collect();
     for file in &files {
         for (kind, patterns) in [
             (Kind::TestSkipped, SKIP_PATTERNS),
             (Kind::CheckSilenced, SILENCE_PATTERNS),
             (Kind::Unfinished, UNFINISHED_PATTERNS),
+            (Kind::DebugOutputLeft, DEBUG_PATTERNS),
         ] {
             let lines = file
                 .added
@@ -157,7 +173,8 @@ pub fn signs(patch: &str, skip_folder: &str) -> Vec<Sign> {
     signs
 }
 
-fn sign(kind: Kind, path: &str, lines: usize) -> Sign {
+/// A sign of `kind` in the file or folder `path`, shown by `lines` lines.
+pub(super) fn sign(kind: Kind, path: &str, lines: usize) -> Sign {
     Sign {
         kind,
         path: path.to_string(),
@@ -218,62 +235,6 @@ fn contains_any(line: &str, patterns: &[&str]) -> bool {
     patterns.iter().any(|pattern| line.contains(pattern))
 }
 
-/// Splits a unified diff into files. Lines starting with `---` or `+++` are
-/// file names only in the header of a file (before its first `@@`); inside a
-/// hunk, an added `++i` shows as `+++i` and is content.
-fn parse(patch: &str) -> Vec<FileDiff> {
-    let mut files: Vec<FileDiff> = Vec::new();
-    let mut in_header = false;
-    for line in patch.lines() {
-        if line.starts_with("diff ") {
-            files.push(FileDiff::default());
-            in_header = true;
-            continue;
-        }
-        // `let ... else` skips lines before the first `diff` line.
-        let Some(file) = files.last_mut() else {
-            continue;
-        };
-        if line.starts_with("@@") {
-            in_header = false;
-        } else if in_header {
-            read_header_line(file, line);
-        } else if let Some(text) = line.strip_prefix('+') {
-            file.added.push(text.to_string());
-        } else if let Some(text) = line.strip_prefix('-') {
-            file.removed.push(text.to_string());
-        }
-    }
-    files
-}
-
-/// Takes the file's path from a `---` / `+++` header line. A deleted file
-/// has `+++ /dev/null`, so its path comes from the `---` line.
-fn read_header_line(file: &mut FileDiff, line: &str) {
-    if let Some(old) = line.strip_prefix("--- ") {
-        if old != "/dev/null" {
-            file.path = header_path(old);
-        }
-    } else if let Some(new) = line.strip_prefix("+++ ") {
-        if new == "/dev/null" {
-            file.deleted = true;
-        } else {
-            file.path = header_path(new);
-        }
-    }
-}
-
-/// `b/src/a.rs` becomes `src/a.rs`. Git puts a name with unusual characters
-/// in quotes (`"b/caf\303\251.rs"`); the quotes are dropped, the escapes stay,
-/// which is good enough for a name in a message.
-fn header_path(text: &str) -> String {
-    let text = text.trim_matches('"');
-    text.strip_prefix("a/")
-        .or_else(|| text.strip_prefix("b/"))
-        .unwrap_or(text)
-        .to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,6 +266,30 @@ mod tests {
             .iter()
             .map(|s| (s.kind, s.path.as_str(), s.lines))
             .collect()
+    }
+
+    #[test]
+    fn tagged_debug_output_is_found_in_code_but_not_in_documents() {
+        let patch = [
+            file_patch("src/a.js", &["console.log('DEBUG-a4f2', x);"], &[]),
+            file_patch("docs/howto.md", &["Tag it `DEBUG-a4f2`."], &[]),
+        ]
+        .concat();
+
+        assert_eq!(
+            kinds(&signs(&patch, ".harness")),
+            [(Kind::DebugOutputLeft, "src/a.js", 1)]
+        );
+    }
+
+    #[test]
+    fn build_output_in_a_document_folder_is_still_found() {
+        let patch = file_patch("node_modules/pkg/README.md", &["hello"], &[]);
+
+        assert_eq!(
+            kinds(&signs(&patch, ".harness")),
+            [(Kind::BuildOutput, "node_modules", 1)]
+        );
     }
 
     #[test]

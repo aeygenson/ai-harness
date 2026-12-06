@@ -11,7 +11,8 @@
 //! something for the next role to look at.
 //!
 //! The same commit also shows whether a step weakened the project's checks
-//! (a skipped test, a silenced linter); see [`crate::task::weakened`].
+//! (a skipped test, a silenced linter) or left something behind (debug
+//! output, another repository, build output); see [`crate::task::weakened`].
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -19,7 +20,7 @@ use std::path::Path;
 use crate::git::{Repo, HARNESS_DIR};
 use crate::task::handoff::{FileAction, FileChange, Role};
 use crate::task::store::Step;
-use crate::task::weakened::{self, Sign, MAX_SIGNS_SHOWN};
+use crate::task::weakened::{self, Kind, Sign, MAX_SIGNS_SHOWN};
 use crate::text;
 
 /// At most this many files are named for one step, so a step that changed
@@ -108,8 +109,9 @@ fn weakened_text(repo: &Repo, step: &Step) -> String {
     if signs.is_empty() {
         return String::new();
     }
-    let mut text = "  Signs that it may have weakened the project's checks (look at each; \
-                    it can be right, but it needs a reason):\n"
+    let mut text = "  Signs that it may have weakened the project's checks or left \
+                    something behind (look at each; it can be right, but it needs a \
+                    reason):\n"
         .to_string();
     for sign in signs.iter().take(MAX_SIGNS_SHOWN) {
         text.push_str(&sign_line(sign));
@@ -120,15 +122,18 @@ fn weakened_text(repo: &Repo, step: &Step) -> String {
     text
 }
 
-/// `    test skipped: tests/a.rs (2 lines)\n`
+/// `    test skipped: tests/a.rs (2 lines)\n`; a build folder counts files,
+/// a repository is named alone.
 fn sign_line(sign: &Sign) -> String {
-    let lines = if sign.lines == 1 { "line" } else { "lines" };
-    format!(
-        "    {}: {} ({} {lines})\n",
-        sign.kind,
-        text::safe_line(&sign.path, MAX_PATH_CHARS),
-        sign.lines
-    )
+    let path = text::safe_line(&sign.path, MAX_PATH_CHARS);
+    let count = match sign.kind {
+        Kind::NestedRepository => return format!("    {}: {path}\n", sign.kind),
+        Kind::BuildOutput if sign.lines == 1 => "file",
+        Kind::BuildOutput => "files",
+        _ if sign.lines == 1 => "line",
+        _ => "lines",
+    };
+    format!("    {}: {path} ({} {count})\n", sign.kind, sign.lines)
 }
 
 /// The "facts from the harness" part of the prompt: for every AI step so
@@ -369,9 +374,31 @@ mod tests {
         let facts = text(&repo, &[developer]);
 
         assert!(facts.contains(
-            "  Signs that it may have weakened the project's checks (look at each; \
-             it can be right, but it needs a reason):\n    test skipped: tests/app.rs (1 line)\n"
+            "  Signs that it may have weakened the project's checks or left something \
+             behind (look at each; it can be right, but it needs a reason):\n    \
+             test skipped: tests/app.rs (1 line)\n"
         ));
+    }
+
+    #[test]
+    fn another_repository_a_step_made_is_a_fact() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repo::init(dir.path()).unwrap();
+        write(&repo, "README.md", "app\n");
+        repo.commit_all("first").unwrap();
+        // A generator that ran `git init` in a new folder, as the skill warns.
+        std::fs::create_dir(dir.path().join("app")).unwrap();
+        let inner = Repo::init(&dir.path().join("app")).unwrap();
+        write(&inner, "main.py", "print(1)\n");
+        inner.commit_all("generated").unwrap();
+        let developer = committed_step(&repo, "01-developer", Role::Developer, &[]);
+
+        let facts = text(&repo, &[developer]);
+
+        assert!(
+            facts.contains("    another git repository added: app\n"),
+            "{facts}"
+        );
     }
 
     #[test]
