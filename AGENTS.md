@@ -30,11 +30,10 @@ purpose. Where a rule below differs from common Rust advice, the reason is given
 | `harness-cli` | The `harness` program (`clap`). |
 | `harness-fake` | Tests only: a small fake program (stands in for an agent, `curl` or an MCP server) that runs the same on Linux, macOS and Windows. |
 
-- Put OS-specific code (`#[cfg(unix)]`, `#[cfg(windows)]`) in `harness-platform`. Outside it,
-  `#[cfg(...)]` is fine only in tests (for example a shell script standing in for an agent).
-- Keep `harness-core` free of `tokio` and of UI. It may declare `async fn` that only wait for
-  an agent (the `AgentRunner` trait and the run loop in `orchestrator`); everything else in
-  it is synchronous. Code that needs a runtime, timers or processes goes in
+- OS-specific code (`#[cfg(unix)]`, `#[cfg(windows)]`) goes in `harness-platform`, and
+  `harness-core` stays free of `tokio` and UI (`crates/harness-core/tests/repo_rules.rs`
+  checks both). The core may declare `async fn` that only wait for an agent (`AgentRunner`,
+  the run loop in `orchestrator`); code that needs a runtime, timers or processes goes in
   `harness-agents`, `harness-tui` or `harness-cli`.
 - Group files by topic in folders (a folder with `mod.rs`) once a crate has many files; put a
   new file next to the code it belongs with.
@@ -85,32 +84,25 @@ wins**. In short:
   - M-MIMALLOC-APPS: the harness waits for agents, it does not compute; no new allocator.
 - **Not relevant here**: FFI and `-sys` crates, rules for published libraries and their
   feature flags, and the performance rules (M-HOTPATH, M-THROUGHPUT, M-YIELD-POINTS).
-- Lint overrides use `#[expect(lint, reason = "...")]`, not `#[allow(...)]`: the build then
-  says when the override is no longer needed.
-- `[workspace.lints]` in the root `Cargo.toml` turns on the lints of M-STATIC-VERIFICATION:
-  the recommended compiler lints, clippy's `pedantic` group (minus a few listed there with
-  the reason) and some `restriction` lints. CI runs clippy with `-D warnings`, so they fail
-  the build.
+- `[workspace.lints]` in the root `Cargo.toml` and `clippy.toml` turn these rules into
+  lints, and CI runs clippy with `-D warnings`: what they check (`#[expect]` instead of
+  `#[allow]`, no `unwrap`, `dbg!`, `todo!`, `unsafe`, missing docs ...) is not repeated
+  below. `crates/harness-core/tests/repo_rules.rs` checks the rules clippy cannot.
 
 ## Preferred tools and libraries
 
-These are what the project already uses; prefer them over alternatives.
+Use what `Cargo.toml` already has rather than an alternative. Change `harness.toml` with
+`toml_edit` (`harness_core::config::edit`), so Lisa's comments and order stay.
 
-- `cargo` for building, testing and dependencies.
-- `serde` + `serde_json` for JSON, `toml` for reading TOML, `toml_edit` for changing
-  `harness.toml` without losing Lisa's comments and order.
-- `clap` (derive) for the command line.
-- `ratatui` + `crossterm` for the TUI.
+- The TUI (`ratatui` + `crossterm`):
   - **Everything must work with both mouse and keyboard**: click, double click, wheel.
   - **Always account for scrolling offsets** when turning a click position into a list row.
     Register clickable areas through the TUI's existing hit map rather than computing
     positions by hand.
   - Every visible string goes through the translation in `ui/i18n.rs` (English and Russian).
   - Check new screens against all five themes.
-- `tokio` only in the async crates, with the smallest feature set that works.
-- `tempfile` for temporary files and folders in code and tests.
-- Messages for the user: the CLI prints with `println!`/`eprintln!` (this is the program's
-  output, not debugging). `tracing` is not used yet; do not add it without a reason.
+- `tokio` with the smallest feature set that works; `tempfile` for temporary files.
+- The CLI prints messages for the user with `println!`/`eprintln!`; `tracing` is not used.
 
 ## Code style
 
@@ -121,21 +113,17 @@ These are what the project already uses; prefer them over alternatives.
 - **Comments are written in English**, in plain words. Explain *why*, and Rust nuances a
   learner might miss. Do not write comments that only repeat the code, and do not leak the
   prompt or task text into comments.
-- **Symbols in the TUI are allowed.** The interface uses marks such as `✓`, `✗`, `●`, `→`
-  and box-drawing characters on purpose; keep them consistent with the existing screens.
-  Do not use emoji (pictures like 🚀) in code, comments, commit messages or output.
+- TUI marks such as `✓`, `✗`, `●`, `→` and box-drawing characters are fine; emoji are
+  not (the repository test refuses them in code; keep them out of commit messages too).
 
 ## Documentation
 
-- Every module starts with a `//!` comment saying what it is for.
-- Every public item (function, struct, enum, variant, method, field) has a `///` comment:
-  one or two sentences on what it does, plus what is not obvious (errors, side effects such
-  as writing files or starting processes, which OS behaves differently).
+- Every module starts with a `//!` comment, and every public item has a `///` comment (both
+  checked): one or two sentences on what it does, plus what is not obvious (errors, side
+  effects such as writing files or starting processes, which OS behaves differently).
 - `# Arguments` / `# Returns` / `# Errors` sections and examples are welcome for complex
   functions, but not required for simple ones. A long template on a three-line function hurts
   readability more than it helps.
-- The `missing_docs` lint (`[workspace.lints]` in the root `Cargo.toml`) enforces this: with
-  `-D warnings`, an undocumented public item fails clippy and CI.
 - The first sentence of a `///` comment fits on one line (about 15 words): it is what lists
   and tooltips show.
 - Magic values (a size limit, an error code, a width) are named constants with a comment
@@ -155,10 +143,8 @@ These are what the project already uses; prefer them over alternatives.
     acceptable where the error is only shown, never matched on. New code where the caller
     must react to different kinds of error should use a `thiserror` enum.
 - Error messages tell the user what happened and what to do next, in plain words.
-- **No `.unwrap()` in production code paths.** Use `?`, a clear error, or `.expect("...")`
-  only for a true invariant, with a message that says what was expected. `.unwrap()` is fine
-  in tests. (Existing non-test unwraps: fix them when you touch the code.)
-- No `unsafe`. If it ever seems needed, ask first and document the safety invariant.
+- Instead of `.unwrap()` (refused outside tests): `?`, a clear error, or `.expect("...")`
+  for a true invariant, saying what was expected. `unsafe` is forbidden; ask first.
 
 ## Functions, structs and enums
 
@@ -175,9 +161,8 @@ These are what the project already uses; prefer them over alternatives.
   `***`). Types shown to the user implement `Display` instead of being printed with `{:?}`.
 - Derive `Clone`, `PartialEq` (and `Default` where sensible) where they make sense.
 - Avoid global state (`static` with a `Mutex` inside): pass what a function needs.
-- **File size**: at most about 300 lines of production code per file. Unit tests inside the
-  file (`#[cfg(test)] mod tests`) do not count. When a file grows past that, split it by
-  topic into modules; the file must stay quick to read.
+- **File size**: at most about 300 lines of production code per file (tests do not count;
+  the repository test checks it). Past that, split the file by topic into modules.
 - Avoid unnecessary allocations (`&str` over `String`, `Vec::with_capacity` when the size is
   known), but do not trade readability for micro-optimisations.
 
@@ -230,17 +215,16 @@ This program starts AI agents with access to the user's files, so security rules
 
 ## Imports and dependencies
 
-- No wildcard imports, except `use super::*;` in test modules and real preludes.
-- Order: standard library, external crates, workspace crates, local modules
-  (`rustfmt` keeps each group sorted).
-- Every dependency has a version constraint in `Cargo.toml`.
+- No wildcard imports (clippy checks), except `use super::*;` in tests. Every dependency
+  has a version constraint (`cargo deny` checks).
+- Order: standard library, external crates, workspace crates, local modules.
 - Do not read `Cargo.lock` unless the task is about a dependency version: it is large.
 
 ## Version control
 
 - Work on a branch and open a pull request; Lisa reviews and merges.
 - Clear commit messages in English that say what changed and why.
-- No commented-out code, no `dbg!`, no debugging `println!`, no credentials.
+- No commented-out code, no debugging `println!`, no credentials.
 
 ## Before committing
 

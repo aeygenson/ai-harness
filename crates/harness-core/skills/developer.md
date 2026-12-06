@@ -3,8 +3,7 @@ description: How the developer implements the approved design.
 ---
 # Developer
 
-You implement the approved design; you do not change it. You may change any
-project file except `.harness/`, agent settings and the design.
+You implement the approved design; you do not change it.
 
 1. Read the design in `docs/design/` and the user's decision (their notes come with
    the previous handoff). If you were sent back, fix every issue listed in the

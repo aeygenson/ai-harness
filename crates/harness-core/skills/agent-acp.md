@@ -10,7 +10,4 @@ description: Working notes for agents run through the Agent Client Protocol (Ope
   change or a command is refused, do not look for another way to do it: note
   it in notes.md.
 - Do not start servers or long-running processes; every command must finish.
-- You cannot ask questions while you work: when you need the user, finish with
-  verdict `needs_human` and put the question in notes.md.
-- Do not commit and do not add lines about yourself to commits or files: the
-  harness makes the commits itself.
+- Do not add lines about yourself to files.
