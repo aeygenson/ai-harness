@@ -1,4 +1,4 @@
-//! The MCP tab's work: checking a server, signing in, searching the registry,
+//! The MCP tab's work: checking a server, searching the registry,
 //! and saving servers and their secrets to `harness.toml`.
 
 use std::collections::BTreeMap;
@@ -134,29 +134,6 @@ impl App {
         ))
     }
 
-    /// Signs in to the web server `name` in the background: the browser
-    /// opens, and the answer comes in `tick`.
-    fn start_sign_in(&mut self, name: &str) {
-        let url = self
-            .roles
-            .as_ref()
-            .and_then(|r| r.servers().get(name))
-            .and_then(|s| s.url.clone());
-        let (Some(url), Some(home), Some(mcp)) = (url, &self.home, &mut self.mcp) else {
-            return;
-        };
-        let (tx, rx) = mpsc::channel();
-        let (signer, dir, server) = (self.signer, home.join("credentials"), name.to_string());
-        std::thread::spawn(move || {
-            let _ = tx.send(signer(&dir, &server, url.trim()));
-        });
-        mcp.signing = Some(name.to_string());
-        self.message = Some(Message::info(
-            self.tr.f("mcp.sign_in_started", &[("name", &name)]),
-        ));
-        self.signing = Some((name.to_string(), rx));
-    }
-
     /// Asks the registry in the background; the catalog shows the answer.
     pub(crate) fn search_registry(&mut self, query: &str) {
         let Some(mcp) = &mut self.mcp else {
@@ -194,6 +171,10 @@ impl App {
             }
             A::SignIn(name) => {
                 self.start_sign_in(&name);
+                return;
+            }
+            A::SignOut(name) => {
+                self.sign_out(&name);
                 return;
             }
             A::Unusable(why) => {

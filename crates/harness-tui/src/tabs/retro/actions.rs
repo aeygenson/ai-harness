@@ -38,7 +38,8 @@ impl App {
                 );
                 self.form = Some((
                     Purpose::GenerateRetro,
-                    Form::new(tr.t("retro.generate_title"), &text, tr.t("retro.generate")),
+                    Form::new(tr.t("retro.generate_title"), &text, tr.t("retro.generate"))
+                        .field(tr.t("retro.task_field"), ""),
                 ));
             }
             A::Open(number, path) => {
@@ -102,6 +103,7 @@ impl App {
                 ));
             }
             A::Allow => self.ask_allow_command(),
+            A::Disallow(commands) => self.ask_disallow_command(&commands),
         }
     }
 
@@ -126,10 +128,37 @@ impl App {
         ));
     }
 
-    /// OK in «Allow a command»: the command the user typed goes into the
-    /// security role's `extra_commands`, checked and committed. It is never
-    /// filled in from the refusals: the agent chose what it tried.
-    pub(crate) fn allow_command(&mut self, command: &str) -> Result<(), String> {
+    /// «Take a command away»: a form that lists the allowed commands, with
+    /// the first one filled in, unless roles are working.
+    fn ask_disallow_command(&mut self, commands: &[String]) {
+        if self.tasks.as_ref().is_some_and(TasksTab::is_running) {
+            self.message = Some(Message::error(self.tr.t("retro.allow_running")));
+            return;
+        }
+        if self.roles_unsaved() {
+            return;
+        }
+        let tr = &self.tr;
+        let list = commands.join(", ");
+        self.form = Some((
+            Purpose::DisallowCommand,
+            Form::new(
+                tr.t("retro.disallow_title"),
+                &tr.f("retro.disallow_text", &[("list", &list)]),
+                tr.t("retro.disallow_ok"),
+            )
+            .field(
+                tr.t("retro.allow_field"),
+                commands.first().map_or("", String::as_str),
+            ),
+        ));
+    }
+
+    /// OK in «Allow a command» (`allow` true) or «Take a command away»: the
+    /// command the user typed goes into the security role's `extra_commands`
+    /// or out of it, checked and committed. It is never filled in from the
+    /// refusals: the agent chose what it tried.
+    pub(crate) fn allow_command(&mut self, command: &str, allow: bool) -> Result<(), String> {
         let command = command.trim();
         if command.is_empty() {
             return Err(self.tr.t("retro.allow_empty").to_string());
@@ -139,23 +168,29 @@ impl App {
             .clone()
             .ok_or_else(|| self.tr.t("retro.allow_no_project").to_string())?;
         let repo = Repo::open(&root).map_err(|e| e.to_string())?;
-        let changed = save::set_extra_command(&repo, Role::Security, command, true)
+        let changed = save::set_extra_command(&repo, Role::Security, command, allow)
             .map_err(|e| e.to_string())?;
-        let key = if changed {
-            "retro.allowed"
-        } else {
-            "retro.already_allowed"
+        let key = match (allow, changed) {
+            (true, true) => "retro.allowed",
+            (true, false) => "retro.already_allowed",
+            (false, true) => "retro.disallowed",
+            (false, false) => "retro.not_allowed_command",
         };
         self.message = Some(Message::info(self.tr.f(key, &[("command", &command)])));
-        // The Roles tab keeps the settings it read; let it read them again.
+        // The Roles and Retro tabs keep the settings they read; let them read them again.
         if let Some(roles) = self.roles.as_mut().filter(|r| !r.changed()) {
             roles.reload();
+        }
+        if let Some(retro) = &mut self.retro {
+            retro.reload();
         }
         Ok(())
     }
 
-    /// OK in «Make a retrospective»: the agent starts in the background.
-    pub(crate) fn generate_retro(&mut self) {
+    /// OK in «Make a retrospective»: the agent starts in the background, for
+    /// the whole project or, when the user typed one, for one task (as
+    /// `harness retro <task> --suggest`).
+    pub(crate) fn generate_retro(&mut self, task: &str) {
         // The roles may have started while the question was open.
         if self.tasks.as_ref().is_some_and(TasksTab::is_running) {
             self.message = Some(Message::error(self.tr.t("retro.tasks_running")));
@@ -166,7 +201,8 @@ impl App {
             if retro.is_generating() {
                 return;
             }
-            retro.generate(self.retro_builder, &language);
+            let task = Some(task.trim()).filter(|t| !t.is_empty());
+            retro.generate(self.retro_builder, &language, task);
             self.message = Some(Message::info(self.tr.t("retro.started")));
         }
     }

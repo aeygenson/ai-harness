@@ -229,6 +229,13 @@ impl McpTab {
                     described.is_some_and(is_oauth) && self.signing.is_none(),
                 ),
                 (
+                    tr.t("mcp.sign_out"),
+                    ButtonId::Mcp(McpButton::SignOut),
+                    current
+                        .as_deref()
+                        .is_some_and(|name| self.can_sign_out(name, roles)),
+                ),
+                (
                     tr.t("mcp.check"),
                     ButtonId::Mcp(McpButton::Check),
                     described.is_some() && self.checking.is_none(),

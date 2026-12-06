@@ -157,6 +157,8 @@ enum Purpose {
     ApplyProposals(PathBuf, Vec<u32>),
     /// Let the security role run the command typed in the form.
     AllowCommand,
+    /// Take the command typed in the form away from the security role.
+    DisallowCommand,
     /// Run this maker's command to install or update the agent named.
     RunAgentCommand {
         name: &'static str,

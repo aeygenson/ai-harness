@@ -591,4 +591,36 @@ fn a_web_server_with_a_sign_in_is_signed_in_from_the_tab() {
         app.tick();
     }
     assert!(screen(&mut app).contains("notion: 0 tools"));
+
+    // «Sign out» forgets the tokens, as `harness mcp logout notion` does.
+    click(&mut app, "Sign out");
+    let saved = harness_agents::mcp::oauth::path(&env.home.path().join("credentials"), "notion");
+    assert!(!saved.exists());
+    let text = screen(&mut app);
+    assert!(text.contains("Signed out of notion"), "{text}");
+    assert!(text.contains("Sign-in: ✗ not signed in"), "{text}");
+    // Signed out, the key does nothing more.
+    key(&mut app, KeyCode::Char('o'));
+    assert!(screen(&mut app).contains("Signed out of notion"));
+}
+
+#[test]
+fn the_sign_out_key_forgets_a_sign_in() {
+    let env = Env::new();
+    let root = env.path("test");
+    project(&root);
+    let path = root.join(".harness/harness.toml");
+    let text = fs::read_to_string(&path).unwrap()
+        + "\n[mcp.notion]\nurl = \"https://mcp.example.com/mcp\"\nauth = \"oauth\"\n";
+    fs::write(&path, text).unwrap();
+    let credentials = env.home.path().join("credentials");
+    fake_sign_in(&credentials, "notion", "https://mcp.example.com/mcp").unwrap();
+    let mut app = env.app(&root);
+    click(&mut app, "4 MCP");
+    assert!(screen(&mut app).contains("Sign-in: ✓ signed in"));
+
+    key(&mut app, KeyCode::Char('o'));
+
+    assert!(!harness_agents::mcp::oauth::path(&credentials, "notion").exists());
+    assert!(screen(&mut app).contains("Sign-in: ✗ not signed in"));
 }

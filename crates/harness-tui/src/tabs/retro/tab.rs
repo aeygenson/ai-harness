@@ -8,10 +8,11 @@
 //! │> [x] 1 Teach ...  ││ # Retrospective: all                                │
 //! │  ✓   2 Check ...  ││ ...                                                 │
 //! └───────────────────┘└─────────────────────────────────────────────────────┘
-//!  [ Generate ] [ Open in editor ] [ Choose ] [ Apply chosen ] [ Allow a command ]
+//!  [ Generate ] [ Open in editor ] [ Choose ] [ Apply chosen ] [ Allow a command ] [ Take a command away ]
 //! ```
 //!
-//! «Generate» does what `harness retro --all --suggest` does, in the
+//! «Generate» does what `harness retro --all --suggest` does (or, with a task
+//! typed in its form, `harness retro <task> --suggest`), in the
 //! background: the statistics of every task, then the `[retro]` agent reads
 //! the whole history (every handoff, note and agent log) and writes its
 //! lessons and its proposals for the skills. The text opens in the editor for
@@ -21,7 +22,8 @@
 //! user types a check the security role may also run (see «Refused actions»
 //! in the statistics). It is never filled in from the refusals, because the
 //! agent chose what it tried; the agent's proposals cannot change
-//! permissions either.
+//! permissions either. «Take a command away» is `harness allow-command
+//! security <command> --remove`.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -36,6 +38,7 @@ use harness_core::git::{Repo, HARNESS_DIR};
 use harness_core::retro::ops::{self, RetroInfo};
 use harness_core::retro::proposals::Proposal;
 use harness_core::retro::suggest::RETRO_MD;
+use harness_core::task::handoff::Role;
 
 use crate::tabs::tasks::runner::Background;
 
@@ -55,6 +58,8 @@ pub enum RetroButton {
     Apply,
     /// Let the security role run one more check, typed by the user.
     Allow,
+    /// Take one of the security role's extra checks away again.
+    Disallow,
 }
 
 /// What the tab asks the App to do.
@@ -68,6 +73,8 @@ pub enum Action {
     Apply(PathBuf, Vec<u32>),
     /// Ask which command the security role may also run.
     Allow,
+    /// Ask which of these allowed commands to take away.
+    Disallow(Vec<String>),
     /// Something cannot be done now; the key of the message why.
     Say(&'static str),
 }
@@ -261,6 +268,7 @@ impl RetroTab {
             KeyCode::Char('e') => return self.press(RetroButton::Open),
             KeyCode::Char('a') => return self.press(RetroButton::Apply),
             KeyCode::Char('c') => return self.press(RetroButton::Allow),
+            KeyCode::Char('d') => return self.press(RetroButton::Disallow),
             _ => {}
         }
         Action::None
@@ -289,6 +297,18 @@ impl RetroTab {
                 None => Action::None,
             },
             RetroButton::Allow => Action::Allow,
+            RetroButton::Disallow => match self.allowed_commands() {
+                [] => Action::None,
+                commands => Action::Disallow(commands.to_vec()),
+            },
         }
+    }
+
+    /// The commands the security role may run on top of its built-in checks.
+    pub(super) fn allowed_commands(&self) -> &[String] {
+        self.config
+            .as_ref()
+            .and_then(|config| config.role(Role::Security).ok())
+            .map_or(&[], |role| role.extra_commands.as_slice())
     }
 }

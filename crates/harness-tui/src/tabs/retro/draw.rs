@@ -124,7 +124,7 @@ impl RetroTab {
         }
     }
 
-    /// «Generate», «Open», «Choose», «Apply» and «Allow a command».
+    /// «Generate», «Open», «Choose», «Apply», «Allow a command» and «Take a command away».
     fn draw_buttons(&self, frame: &mut Frame, bottom: Rect, hits: &mut Hits, tr: &I18n) {
         let generating = self.generating.is_some();
         let has_text = self.current().is_some_and(|r| r.retro.is_some());
@@ -159,6 +159,11 @@ impl RetroTab {
                     tr.t("retro.allow"),
                     ButtonId::Retro(RetroButton::Allow),
                     self.config.is_some(),
+                ),
+                (
+                    tr.t("retro.disallow"),
+                    ButtonId::Retro(RetroButton::Disallow),
+                    !self.allowed_commands().is_empty(),
                 ),
             ],
         );
