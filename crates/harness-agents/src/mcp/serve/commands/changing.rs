@@ -6,7 +6,9 @@
 
 use serde_json::{json, Value};
 
-use super::super::arguments::{bool_argument, optional_text_argument, text_argument};
+use super::super::arguments::{
+    bool_argument, number_argument, optional_text_argument, text_argument,
+};
 use super::super::listing::action;
 use super::super::tools::CallError;
 
@@ -51,6 +53,17 @@ pub(super) fn definitions() -> Vec<Value> {
             &["name"],
         ),
         action(
+            "eval_plan",
+            "Plans an eval of one finished step, like `harness eval plan`: does the role's text (skills, common rules) make its work better? Writes .harness/evals/<id>/plan.toml and commits it; nothing runs yet.",
+            &json!({
+                "task": { "type": "string", "description": "The task, for example task-012." },
+                "step": { "type": "string", "description": "The finished step, for example round-02/03-tester." },
+                "conditions": { "type": "string", "description": "From most text to least, for example A,B,C (A all, B only the role's skill, C none)." },
+                "replicates": { "type": "integer", "description": "Runs per condition, 2 to 10 (default 3)." },
+            }),
+            &["task", "step"],
+        ),
+        action(
             "remove_plugin",
             "Removes a plugin from the project and from every role, like `harness plugin remove`.",
             &json!({
@@ -70,6 +83,7 @@ pub(super) fn words(name: &str, arguments: &Value) -> Option<Result<Vec<String>,
         "update_catalog" => optional_name_words(arguments, &["marketplace", "update"]),
         "remove_catalog" => name_words(arguments, &["marketplace", "remove"]),
         "remove_plugin" => name_words(arguments, &["plugin", "remove"]),
+        "eval_plan" => eval_plan_words(arguments),
         _ => return None,
     };
     Some(words)
@@ -78,7 +92,10 @@ pub(super) fn words(name: &str, arguments: &Value) -> Option<Result<Vec<String>,
 /// Whether the tool `name` commits to the project (so it must wait for a run).
 /// The catalogs live outside the project, for all projects.
 pub(super) fn commits_to_project(name: &str) -> bool {
-    matches!(name, "init_project" | "connect_github" | "remove_plugin")
+    matches!(
+        name,
+        "init_project" | "connect_github" | "remove_plugin" | "eval_plan"
+    )
 }
 
 /// `github <name>`, with `--public` when asked.
@@ -86,6 +103,24 @@ fn github_words(arguments: &Value) -> Result<Vec<String>, CallError> {
     let mut words = name_words(arguments, &["github"])?;
     if bool_argument(arguments, "public")? {
         words.push("--public".to_string());
+    }
+    Ok(words)
+}
+
+/// `eval plan <task> --step <step>`, with `--conditions` and `--replicates`
+/// when given (the command checks their values).
+fn eval_plan_words(arguments: &Value) -> Result<Vec<String>, CallError> {
+    let task = plain_value("task", text_argument(arguments, "task")?)?;
+    let step = plain_value("step", text_argument(arguments, "step")?)?;
+    let mut words = vec!["eval".into(), "plan".into(), task, "--step".into(), step];
+    if let Some(conditions) = optional_text_argument(arguments, "conditions")? {
+        words.extend([
+            "--conditions".into(),
+            plain_value("conditions", conditions)?,
+        ]);
+    }
+    if let Some(replicates) = number_argument(arguments, "replicates")? {
+        words.extend(["--replicates".into(), replicates.to_string()]);
     }
     Ok(words)
 }
@@ -186,6 +221,21 @@ mod tests {
                 json!({"name": "lint"}),
                 vec!["plugin", "remove", "lint"],
             ),
+            (
+                "eval_plan",
+                json!({"task": "task-012", "step": "round-02/03-tester", "conditions": "A,C", "replicates": 5}),
+                vec![
+                    "eval",
+                    "plan",
+                    "task-012",
+                    "--step",
+                    "round-02/03-tester",
+                    "--conditions",
+                    "A,C",
+                    "--replicates",
+                    "5",
+                ],
+            ),
         ];
         for (name, arguments, expected) in cases {
             assert_eq!(
@@ -209,6 +259,11 @@ mod tests {
             ("add_catalog", json!({"source": " -fx.git"})),
             ("remove_plugin", json!({"name": "lint "})),
             ("remove_plugin", json!({"name": "a\nb"})),
+            ("eval_plan", json!({"task": "task-1", "step": "--help"})),
+            (
+                "eval_plan",
+                json!({"task": "task-1", "step": "s", "replicates": -1}),
+            ),
         ] {
             let answer = words_of(name, &arguments);
             assert!(
@@ -226,7 +281,15 @@ mod tests {
             .map(|t| t["name"].as_str().unwrap())
             .filter(|name| commits_to_project(name))
             .collect();
-        assert_eq!(waiting, ["init_project", "connect_github", "remove_plugin"]);
+        assert_eq!(
+            waiting,
+            [
+                "init_project",
+                "connect_github",
+                "eval_plan",
+                "remove_plugin"
+            ]
+        );
     }
 
     #[test]

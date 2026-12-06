@@ -18,8 +18,9 @@ use crate::ui::{buttons, draw_list, panel, ButtonId, Hits, ListId, ListView};
 
 impl RetroTab {
     pub fn draw(&self, frame: &mut Frame, area: Rect, hits: &mut Hits, tr: &I18n) {
+        // Two rows of buttons: they do not fit in one on a narrow terminal.
         let [main, bottom] =
-            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+            Layout::vertical([Constraint::Min(0), Constraint::Length(2)]).areas(area);
         let [left, right] =
             Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)])
                 .areas(main);
@@ -134,9 +135,11 @@ impl RetroTab {
             _ => tr.t("retro.choose"),
         };
         let apply = tr.f("retro.apply", &[("count", &self.chosen.len())]);
+        let [first, second] =
+            Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(bottom);
         buttons(
             frame,
-            bottom,
+            first,
             hits,
             &[
                 (
@@ -155,6 +158,13 @@ impl RetroTab {
                     ButtonId::Retro(RetroButton::Apply),
                     !self.chosen.is_empty(),
                 ),
+            ],
+        );
+        buttons(
+            frame,
+            second,
+            hits,
+            &[
                 (
                     tr.t("retro.allow"),
                     ButtonId::Retro(RetroButton::Allow),
@@ -164,6 +174,16 @@ impl RetroTab {
                     tr.t("retro.disallow"),
                     ButtonId::Retro(RetroButton::Disallow),
                     !self.allowed_commands().is_empty(),
+                ),
+                (
+                    tr.t("retro.eval"),
+                    ButtonId::Retro(RetroButton::Eval),
+                    self.config.is_some(),
+                ),
+                (
+                    tr.t("retro.eval_results"),
+                    ButtonId::Retro(RetroButton::EvalResults),
+                    true,
                 ),
             ],
         );

@@ -7,6 +7,7 @@
 //! as before; the other files are its parts, such as `config::edit`.
 
 pub mod config;
+pub mod eval;
 pub mod git;
 pub mod mcp;
 pub mod models;

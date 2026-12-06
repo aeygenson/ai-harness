@@ -159,6 +159,12 @@ enum Purpose {
     AllowCommand,
     /// Take the command typed in the form away from the security role.
     DisallowCommand,
+    /// Plan an eval of the step typed in the form.
+    PlanEval,
+    /// Show the eval typed in the form.
+    ShowEval,
+    /// An eval's report, only to read.
+    EvalReport,
     /// Run this maker's command to install or update the agent named.
     RunAgentCommand {
         name: &'static str,

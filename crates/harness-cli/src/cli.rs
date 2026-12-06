@@ -136,6 +136,12 @@ pub(crate) enum Command {
     /// Count what happened in a task (or in all tasks) and save it in
     /// .harness/retros/<NNN>/; with --suggest also ask for skill proposals.
     Retro(RetroArgs),
+    /// Check whether a piece of text (a skill, the common rules) makes a
+    /// role's work better: plan an eval of a finished step, show its report.
+    Eval {
+        #[command(subcommand)]
+        command: crate::eval::EvalCommand,
+    },
     /// Let the role that runs checks (security) also run COMMAND, for example
     /// `harness allow-command security trivy fs` (see «Refused actions» in
     /// `harness retro`). Saved in harness.toml as `extra_commands` and

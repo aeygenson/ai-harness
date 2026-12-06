@@ -34,6 +34,7 @@ use ratatui::crossterm::event::KeyCode;
 use harness_agents::build::BuildError;
 use harness_agents::AnyAgent;
 use harness_core::config::Config;
+use harness_core::eval::{self, EvalInfo};
 use harness_core::git::{Repo, HARNESS_DIR};
 use harness_core::retro::ops::{self, RetroInfo};
 use harness_core::retro::proposals::Proposal;
@@ -60,6 +61,10 @@ pub enum RetroButton {
     Allow,
     /// Take one of the security role's extra checks away again.
     Disallow,
+    /// Plan an eval: does a skill make a role's work better?
+    Eval,
+    /// Show the result of an eval.
+    EvalResults,
 }
 
 /// What the tab asks the App to do.
@@ -75,6 +80,10 @@ pub enum Action {
     Allow,
     /// Ask which of these allowed commands to take away.
     Disallow(Vec<String>),
+    /// Ask which finished step to plan an eval of.
+    PlanEval,
+    /// Ask which of these evals to show.
+    ShowEval(Vec<EvalInfo>),
     /// Something cannot be done now; the key of the message why.
     Say(&'static str),
 }
@@ -269,6 +278,8 @@ impl RetroTab {
             KeyCode::Char('a') => return self.press(RetroButton::Apply),
             KeyCode::Char('c') => return self.press(RetroButton::Allow),
             KeyCode::Char('d') => return self.press(RetroButton::Disallow),
+            KeyCode::Char('v') => return self.press(RetroButton::Eval),
+            KeyCode::Char('w') => return self.press(RetroButton::EvalResults),
             _ => {}
         }
         Action::None
@@ -301,6 +312,14 @@ impl RetroTab {
                 [] => Action::None,
                 commands => Action::Disallow(commands.to_vec()),
             },
+            RetroButton::Eval => Action::PlanEval,
+            RetroButton::EvalResults => {
+                let evals = Repo::open(&self.root).map(|repo| eval::list(&repo));
+                match evals {
+                    Ok(evals) if !evals.is_empty() => Action::ShowEval(evals),
+                    _ => Action::Say("retro.no_evals"),
+                }
+            }
         }
     }
 
