@@ -66,7 +66,8 @@ impl App {
         if self.typing_key(key) {
             return;
         }
-        // Hot keys work with a Russian keyboard layout too: «й» is q.
+        // Hot keys work with a Russian keyboard layout too: the Russian letter on
+        // the Q key is read as q (see `keys::latin`).
         let code = keys::latin(key.code);
         let unsaved = self.roles.as_ref().is_some_and(RolesTab::changed);
         let running = self.tasks.as_ref().is_some_and(TasksTab::is_running)
