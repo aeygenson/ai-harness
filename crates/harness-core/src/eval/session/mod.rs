@@ -236,18 +236,39 @@ pub fn skill_reads(log: &str, role: Role, condition: Condition) -> (Vec<String>,
     (lines, why)
 }
 
-/// The probes' points of a run and whether a hard probe failed. All the
-/// probe points when the probe command passed, none when it failed; a hard
-/// probe counts as failed when the failing output names it.
+/// The line a probe command may print to say how many probes passed, like
+/// `probes passed: 3/4`; the last such line counts.
+const PASSED_LINE: &str = "probes passed:";
+
+/// The probes' points of a run and whether a hard probe failed. When the
+/// output has a `probes passed: K/N` line, the points are that share of
+/// `probe_weight`; otherwise all of them when the command passed, none when
+/// it failed. A hard probe counts as failed when the failing output names it.
 pub fn probe_points(plan: &Plan, passed: bool, output: &str) -> (f64, bool) {
-    if passed {
-        return (f64::from(plan.rule.probe_weight), false);
-    }
-    let hard_failed = plan
-        .hard_probes
-        .iter()
-        .any(|name| !name.is_empty() && output.contains(name.as_str()));
-    (0.0, hard_failed)
+    let weight = f64::from(plan.rule.probe_weight);
+    let hard_failed = !passed
+        && plan
+            .hard_probes
+            .iter()
+            .any(|name| !name.is_empty() && output.contains(name.as_str()));
+    let points = match passed_share(output) {
+        Some(share) => weight * share,
+        None if passed => weight,
+        None => 0.0,
+    };
+    (points, hard_failed)
+}
+
+/// `K / N` from the last `probes passed: K/N` line, when it makes sense.
+fn passed_share(output: &str) -> Option<f64> {
+    let line = output
+        .lines()
+        .rev()
+        .find_map(|line| line.trim().strip_prefix(PASSED_LINE))?;
+    let (passed, total) = line.trim().split_once('/')?;
+    let passed: u32 = passed.trim().parse().ok()?;
+    let total: u32 = total.trim().parse().ok()?;
+    (total > 0 && passed <= total).then(|| f64::from(passed) / f64::from(total))
 }
 
 #[cfg(test)]

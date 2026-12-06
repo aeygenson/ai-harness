@@ -211,7 +211,7 @@ fn each_condition_gives_the_role_less_text() {
 }
 
 #[test]
-fn probes_give_all_points_or_none_and_name_a_failed_hard_probe() {
+fn probes_give_their_share_of_the_points_and_name_a_failed_hard_probe() {
     let mut plan = Plan::new(
         "task-001",
         "round-01/02-tester",
@@ -221,6 +221,18 @@ fn probes_give_all_points_or_none_and_name_a_failed_hard_probe() {
     plan.hard_probes = vec!["test_no_data_loss".into()];
 
     assert_eq!(probe_points(&plan, true, "ok"), (6.0, false));
+    assert_eq!(
+        probe_points(&plan, false, "probes passed: 3/4"),
+        (4.5, false)
+    );
+    assert_eq!(
+        probe_points(&plan, true, "probes passed: 1/2\nprobes passed: 2/2"),
+        (6.0, false)
+    );
+    assert_eq!(
+        probe_points(&plan, false, "probes passed: 5/4"),
+        (0.0, false)
+    );
     assert_eq!(
         probe_points(&plan, false, "FAILED test_other"),
         (0.0, false)
