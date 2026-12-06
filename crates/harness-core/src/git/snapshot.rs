@@ -28,6 +28,12 @@ impl Repo {
     ///
     /// Git failed to make the repository or to fetch the commit.
     pub fn snapshot(source: &Path, commit: &str, into: &Path) -> Result<Self, GitError> {
+        // Git runs inside `into`: a relative `source` (the project as `.`)
+        // would name the new, empty repository itself.
+        let source = std::path::absolute(source).map_err(|e| GitError::Io {
+            path: source.to_path_buf(),
+            source: e,
+        })?;
         let copy = Self::init(into)?;
         let source = source.to_string_lossy();
         // No tags: a tag could point at a later commit.
@@ -88,6 +94,26 @@ mod tests {
         assert!(!into.path().join("b.txt").exists());
         assert!(!copy.has_commit(&second));
         assert_eq!(source.parent_of(&second).unwrap(), first);
+    }
+
+    #[test]
+    fn a_snapshot_of_a_project_given_by_a_relative_path_works() {
+        // Arrange: a project inside the working folder of the tests, named
+        // relatively, as `harness -C .` names it.
+        let dir = tempfile::Builder::new()
+            .prefix(".snapshot-test-")
+            .tempdir_in(".")
+            .unwrap();
+        let source = Repo::init(dir.path()).unwrap();
+        let first = commit(&source, "a.txt", "one\n");
+        let relative = Path::new(dir.path().file_name().unwrap());
+        let into = tempfile::tempdir().unwrap();
+
+        // Act
+        let copy = Repo::snapshot(relative, &first, into.path()).unwrap();
+
+        // Assert
+        assert_eq!(copy.head().unwrap(), Some(first));
     }
 
     #[test]
