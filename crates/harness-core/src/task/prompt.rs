@@ -132,7 +132,9 @@ pub fn build(role: Role, state: &TaskState, context: Context<'_>, output_dir: &P
         "\nWhen you finish, write two files into {dir}:\n\
          - notes.md: short notes for the user.\n\
          - handoff.json: your result, exactly in the format below.\n\
-         Do not commit to git; the harness does that.\n\n",
+         Do not commit to git; the harness does that. You cannot ask the user \
+         questions while you work: when you need them, finish with the verdict \
+         \"needs_human\" and put the questions in notes.md.\n\n",
         dir = output_dir.display(),
     );
     prompt.push_str(&handoff_format(role, state));
@@ -191,8 +193,7 @@ fn rethink_text(job: ArchitectJob, task_id: &str) -> String {
          code decides the structure and the model only writes text; a checked result is \
          saved and reused for the same input; a different test), each with what changes, \
          its cost and its risks, and recommend one. Write it to {proposal} with the \
-         headings Loop, Cause, Options and Recommendation (the \"Rethink\" part of your \
-         skill says more, if your skill has it). Then verdict \"approved\" and next \
+         headings Loop, Cause, Options and Recommendation. Then verdict \"approved\" and next \
          \"human\": the user decides whether to take it.\n\n"
     )
 }
@@ -504,6 +505,23 @@ mod tests {
 
     /// The exact line about what each role may change, written down so that
     /// moving the roles' rights to one place cannot change it unnoticed.
+    #[test]
+    fn every_role_is_told_it_cannot_ask_questions_while_it_works() {
+        // The agent notes used to say this six times; the prompt says it once.
+        for role in [
+            Role::Architect,
+            Role::Developer,
+            Role::Tester,
+            Role::Security,
+        ] {
+            let prompt = prompt_for(role);
+            assert!(
+                prompt.contains("You cannot ask the user questions while you work"),
+                "{role:?}"
+            );
+        }
+    }
+
     #[test]
     fn every_role_is_told_exactly_what_it_may_change() {
         assert_eq!(
