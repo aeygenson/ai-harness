@@ -1,4 +1,5 @@
-//! The empty folder Claude Code's sandbox makes in git's `info/`.
+//! The empty folder Claude Code's sandbox makes in git's `info/`, and the
+//! empty `config.worktree` it makes in git's folder.
 //!
 //! With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` Claude Code 2.1.322 on Linux makes an empty
 //! folder `.claude-sandbox-noreplace` next to `info/exclude` when it starts,
@@ -32,6 +33,23 @@ impl Watched {
             && before.is_none()
             && matches!(now.files.get(path), Some(Some(Content::Folder(_))))
             && !now.files.keys().any(|p| p != path && p.starts_with(path))
+    }
+
+    /// Is `path` a new, empty `config.worktree`? Claude Code's sandbox makes
+    /// it when it starts (seen on Linux in December 2026), because the
+    /// sandbox can only make an existing file read-only. Empty, it sets
+    /// nothing. Like the sandbox folder, any agent could make one and so
+    /// mark the run as Claude Code's; then only its new, empty, untracked
+    /// stub-named files are removed (see `agent_stubs`).
+    pub(super) fn is_new_empty_git_file(
+        &self,
+        path: &Path,
+        before: Option<&Content>,
+        after: Option<&Content>,
+    ) -> bool {
+        self.restored_files.iter().any(|f| path == f)
+            && before.is_none()
+            && matches!(after, Some(Content::File { bytes, .. }) if bytes.is_empty())
     }
 }
 

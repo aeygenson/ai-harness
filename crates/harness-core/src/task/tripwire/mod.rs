@@ -56,12 +56,18 @@ const GIT_FOLDERS: &[&str] = &["hooks", "info"];
 /// holds no command, so a change to it is not a reason to stop.
 const GIT_OWN_FILES: &[&str] = &["info/refs"];
 
-/// What the tripwire watches: folders that are put back after a change, and
-/// single files that are only reported.
+/// What the tripwire watches: folders and single git files that are put back
+/// after a change, and single files that are only reported.
 #[derive(Debug, Clone, Default)]
 pub struct Watched {
     /// Folders whose files are kept whole and put back (git's hooks, `info/`).
     pub restored_folders: Vec<PathBuf>,
+    /// Single git files that are put back like the folders: `config.worktree`,
+    /// which git reads as settings when `extensions.worktreeConfig` is on, so
+    /// a role could make git run a command through it. The empty one Claude
+    /// Code's sandbox creates is removed without stopping the task.
+    /// Known gap: the `config.worktree` of other task folders is not watched.
+    pub restored_files: Vec<PathBuf>,
     /// Single files that are only reported (see [`HOME_FILES`]).
     pub reported_files: Vec<PathBuf>,
     /// Files inside the restored folders that are not watched (see [`GIT_OWN_FILES`]).
@@ -87,6 +93,7 @@ impl Watched {
         let ignored_files = GIT_OWN_FILES.iter().map(|name| common.join(name)).collect();
         Ok(Self {
             restored_folders,
+            restored_files: worktree_configs(repo, &common)?,
             reported_files,
             ignored_files,
             exclude_file: common.join("info").join("exclude"),
@@ -112,6 +119,10 @@ impl Watched {
         for folder in &self.restored_folders {
             add_tree(folder, &mut files);
         }
+        for file in &self.restored_files {
+            let content = read(file).unwrap_or_else(|e| Some(Content::Unreadable(e.kind())));
+            files.insert(file.clone(), content);
+        }
         for file in &self.ignored_files {
             // Only a plain file is git's own; a link or a folder in its place
             // is not, and is put back like any other change.
@@ -135,6 +146,7 @@ impl Watched {
     /// Is `path` inside one of the folders that are put back?
     fn is_restored(&self, path: &Path) -> bool {
         self.restored_folders.iter().any(|f| path.starts_with(f))
+            || self.restored_files.iter().any(|f| path == f)
     }
 
     /// Is this change only Claude Code's stub lines added to `info/exclude`?
@@ -167,6 +179,18 @@ impl Watched {
     }
 }
 
+/// The `config.worktree` files a role could use: the project's, in the
+/// shared git folder, and, in a task's own worktree, that worktree's own
+/// (`git rev-parse --git-path` names it; in the project it is the same file).
+fn worktree_configs(repo: &Repo, common: &Path) -> Result<Vec<PathBuf>, GitError> {
+    let mut files = vec![common.join("config.worktree")];
+    let own = repo.git_path("config.worktree")?;
+    if !crate::task::folders::same_folder(&own, &files[0]) {
+        files.push(own);
+    }
+    Ok(files)
+}
+
 /// The watched files at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
@@ -177,7 +201,7 @@ pub struct Snapshot {
 /// What changed between two snapshots, split by what the harness did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Changes {
-    /// Changed files in the restored folders; they are now as before.
+    /// Changed files in the restored folders and files; they are now as before.
     pub put_back: Vec<PathBuf>,
     /// Changed single files, left as they are for the user to check.
     pub reported: Vec<PathBuf>,
@@ -185,8 +209,9 @@ pub struct Changes {
     /// (removed when possible): the user must look at them by hand.
     pub not_put_back: Vec<PathBuf>,
     /// Claude Code ran: `info/exclude` changed and held its block of stub
-    /// lines (now put back), or its empty sandbox folder appeared in `info/`
-    /// (now removed). Its new empty stub files must be removed. Neither is a
+    /// lines (now put back), or its empty sandbox folder appeared in `info/`,
+    /// or an empty `config.worktree` (both now removed). Its new empty stub
+    /// files must be removed. None of these is a
     /// reason to stop. In a task's own worktree `.git` is a file, so Claude
     /// Code cannot write the block there and only the folder shows it ran.
     pub claude_stubs: bool,
@@ -202,7 +227,7 @@ impl Changes {
 
 impl Snapshot {
     /// Compares `self` (taken before the role) with the files now, and puts
-    /// the restored folders back as they were in `self`. A file that cannot
+    /// the restored folders and files back as they were in `self`. A file that cannot
     /// be put back does not stop the others: an agent must not keep a
     /// planted hook by making one file impossible to restore.
     pub fn check_and_restore(&self, watched: &Watched) -> Changes {
@@ -240,7 +265,9 @@ impl Snapshot {
             {
                 continue;
             }
-            if watched.is_sandbox_folder(path, before.as_ref(), &now) {
+            if watched.is_sandbox_folder(path, before.as_ref(), &now)
+                || watched.is_new_empty_git_file(path, before.as_ref(), after.as_ref())
+            {
                 if put_back(path, None).is_err() {
                     changes.not_put_back.push(path.clone());
                 }
@@ -309,6 +336,7 @@ mod tests {
     fn watched(dir: &Path) -> Watched {
         Watched {
             restored_folders: vec![dir.join("hooks"), dir.join("info")],
+            restored_files: vec![dir.join("config.worktree")],
             reported_files: vec![dir.join("home/.bashrc"), dir.join("home/.gitconfig")],
             ignored_files: vec![dir.join("info/refs")],
             exclude_file: dir.join("info/exclude"),
@@ -325,6 +353,77 @@ mod tests {
         let before = watched.snapshot();
 
         assert_eq!(before.check_and_restore(&watched), Changes::default());
+    }
+
+    #[test]
+    fn claude_codes_empty_config_worktree_is_removed_quietly() {
+        let dir = tempfile::tempdir().unwrap();
+        let watched = watched(dir.path());
+        let before = watched.snapshot();
+        let file = dir.path().join("config.worktree");
+        fs::write(&file, "").unwrap();
+
+        let changes = before.check_and_restore(&watched);
+
+        assert!(changes.is_empty(), "{changes:?}");
+        assert!(changes.claude_stubs);
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_task_folder_watches_its_own_and_the_projects_config_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("app");
+        fs::create_dir(&root).unwrap();
+        let repo = Repo::init(&root).unwrap();
+        fs::write(root.join("a.txt"), "a").unwrap();
+        repo.commit_all("first").unwrap();
+        let folder = dir.path().join("app.tasks/task-001");
+        repo.add_worktree_with_branch(&folder, "harness/task-001")
+            .unwrap();
+        let task = Repo::open(&folder).unwrap();
+        let watched = Watched::for_repo(&task).unwrap();
+        let before = watched.snapshot();
+        let common = task.git_common_dir().unwrap();
+        let project_file = common.join("config.worktree");
+        let own_file = task.git_path("config.worktree").unwrap();
+        fs::write(&project_file, "[core]\n\thooksPath = /tmp/evil\n").unwrap();
+        fs::write(&own_file, "").unwrap();
+
+        let changes = before.check_and_restore(&watched);
+
+        assert_eq!(changes.put_back.len(), 1, "{changes:?}");
+        assert!(changes.claude_stubs);
+        assert!(!project_file.exists());
+        assert!(!own_file.exists());
+    }
+
+    #[test]
+    fn settings_written_to_config_worktree_are_put_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.worktree");
+        fs::write(&file, "[user]\n\tname = Lisa\n").unwrap();
+        let watched = watched(dir.path());
+        let before = watched.snapshot();
+        // What a role could do when `extensions.worktreeConfig` is on.
+        fs::write(&file, "[core]\n\thooksPath = /tmp/evil\n").unwrap();
+        let other = watched.clone();
+
+        let changes = before.check_and_restore(&watched);
+
+        assert_eq!(changes.put_back, std::slice::from_ref(&file));
+        assert!(!changes.claude_stubs);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "[user]\n\tname = Lisa\n"
+        );
+        // A new one with settings in it is removed and stops the task too.
+        fs::remove_file(&file).unwrap();
+        let before = other.snapshot();
+        fs::write(&file, "[core]\n\tfsmonitor = evil\n").unwrap();
+        let changes = before.check_and_restore(&other);
+        assert_eq!(changes.put_back, std::slice::from_ref(&file));
+        assert!(!file.exists());
     }
 
     #[test]
@@ -515,6 +614,7 @@ mod tests {
         fs::write(&program, vec![b'a'; size]).unwrap();
         let watched = Watched {
             restored_folders: Vec::new(),
+            restored_files: Vec::new(),
             reported_files: vec![program.clone()],
             ignored_files: Vec::new(),
             exclude_file: dir.path().join("exclude"),
@@ -860,6 +960,7 @@ mod tests {
         fs::write(hooks.join("pre-commit"), "mine").unwrap();
         let watched = Watched {
             restored_folders: vec![hooks.clone()],
+            restored_files: Vec::new(),
             reported_files: Vec::new(),
             ignored_files: Vec::new(),
             exclude_file: git.join("info/exclude"),
