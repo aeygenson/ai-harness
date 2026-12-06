@@ -13,7 +13,8 @@ use super::arguments::{
     bool_argument, count_argument, number_argument, optional_text_argument, text_argument,
 };
 use super::decisions::{self, Decide, Seen};
-use super::{actions, drill, note, read};
+use super::listing::{action, tool};
+use super::{actions, commands, drill, note, read};
 
 /// How long `wait_for_change` waits when the agent does not say.
 const DEFAULT_WAIT_SECONDS: u64 = 60;
@@ -122,6 +123,10 @@ pub(super) fn definitions() -> Value {
         .expect("the list above is an array")
         .extend(action_definitions(&task));
     tools
+        .as_array_mut()
+        .expect("the list above is an array")
+        .extend(commands::definitions());
+    tools
 }
 
 /// The tools that change something, for [`definitions`].
@@ -216,6 +221,9 @@ pub(super) fn call(
     name: &str,
     arguments: &Value,
 ) -> Result<String, CallError> {
+    if let Some(result) = commands::call(folders, name, arguments) {
+        return result;
+    }
     // Each task is read where it lives: the project folder or its own folder.
     let runs_of = |task: &str| read::task_runs(folders.root, task).map_err(CallError::Failed);
     let value = match name {
@@ -310,31 +318,6 @@ fn seen_argument(arguments: &Value) -> Result<Seen<'_>, CallError> {
     })
 }
 
-/// One entry of the tool list, for a tool that only reads.
-fn tool(name: &str, description: &str, properties: &Value, required: &[&str]) -> Value {
-    entry(name, description, properties, required, true)
-}
-
-/// One entry of the tool list, for a tool that changes something.
-fn action(name: &str, description: &str, properties: &Value, required: &[&str]) -> Value {
-    entry(name, description, properties, required, false)
-}
-
-fn entry(
-    name: &str,
-    description: &str,
-    properties: &Value,
-    required: &[&str],
-    read_only: bool,
-) -> Value {
-    json!({
-        "name": name,
-        "description": description,
-        "inputSchema": { "type": "object", "properties": properties, "required": required },
-        "annotations": { "readOnlyHint": read_only },
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,9 +341,15 @@ mod tests {
                 "decide",
                 "rethink",
                 "note_for_role",
-                "finish_task"
+                "finish_task",
+                "init_project",
+                "connect_github",
+                "add_catalog",
+                "update_catalog",
+                "remove_catalog",
+                "remove_plugin"
             ]
         );
-        assert_eq!(tools.as_array().unwrap().len(), 15);
+        assert_eq!(tools.as_array().unwrap().len(), 28);
     }
 }

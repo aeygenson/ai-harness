@@ -30,7 +30,7 @@ use harness_core::models::{Model, ModelList};
 use crate::adapters::codex::{keep_refreshed_login, AUTH_FILE};
 use crate::adapters::dsh::Provider;
 use crate::install::credentials;
-use crate::process::base_command;
+use crate::process::{base_command, Finished};
 pub use parse::{
     parse_agy, parse_api_models, parse_claude, parse_codex, parse_cursor, parse_gemini,
     with_dsh_efforts,
@@ -238,11 +238,38 @@ pub(crate) fn run(command: Command, input: &str, secrets: &[&str]) -> Result<Str
 
 /// [`run`] with its own time limit.
 pub(crate) fn run_for(
-    mut command: Command,
+    command: Command,
     input: &str,
     secrets: &[&str],
     limit: Duration,
 ) -> Result<String, String> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let Finished {
+        stdout,
+        stderr,
+        status,
+    } = finish_within(command, input, limit)?;
+    if status.success() {
+        return Ok(stdout);
+    }
+    let why = stderr
+        .lines()
+        .chain(stdout.lines())
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let why = harness_core::secret::hide(why, secrets);
+    Err(format!("{program} ended with {status}: {why}"))
+}
+
+/// Runs `command` with `input` and waits at most `limit` for it to end.
+/// After the limit it and every process it started are stopped (`Err`);
+/// helpers it left running are stopped once it ends.
+pub(crate) fn finish_within(
+    mut command: Command,
+    input: &str,
+    limit: Duration,
+) -> Result<Finished, String> {
     let program = command.get_program().to_string_lossy().into_owned();
     // An agent asked for its models may start helpers; a time-out stops them too.
     harness_platform::process::own_group(&mut command);
@@ -290,19 +317,11 @@ pub(crate) fn run_for(
     };
     // A helper left running could keep the output open and block the reading.
     harness_platform::process::kill_tree_of(child.id());
-    let stdout = stdout.join().unwrap_or_default();
-    let stderr = stderr.join().unwrap_or_default();
-    if status.success() {
-        return Ok(stdout);
-    }
-    let why = stderr
-        .lines()
-        .chain(stdout.lines())
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("");
-    let why = harness_core::secret::hide(why, secrets);
-    Err(format!("{program} ended with {status}: {why}"))
+    Ok(Finished {
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+        status,
+    })
 }
 
 #[cfg(test)]

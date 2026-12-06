@@ -24,17 +24,19 @@ enum Mcp {
     Tool(&'static str),
     /// Only the user may do it, for the reason given.
     UserOnly(&'static str),
-    /// No tool yet.
-    NotYet,
 }
 
 /// Every command, as it is typed after `harness`, with its TUI and MCP way.
 const COMMANDS: &[(&str, Tui, Mcp)] = &[
-    ("init", Tui::Button("form.init_title"), Mcp::NotYet),
+    (
+        "init",
+        Tui::Button("form.init_title"),
+        Mcp::Tool("init_project"),
+    ),
     (
         "github",
         Tui::Button("projects.connect_github"),
-        Mcp::NotYet,
+        Mcp::Tool("connect_github"),
     ),
     (
         "login",
@@ -46,7 +48,11 @@ const COMMANDS: &[(&str, Tui, Mcp)] = &[
         Tui::Button("mcp.set_secret"),
         Mcp::UserOnly("secrets never pass through an agent"),
     ),
-    ("secret list", Tui::Button("mcp.secret_saved"), Mcp::NotYet),
+    (
+        "secret list",
+        Tui::Button("mcp.secret_saved"),
+        Mcp::Tool("list_secrets"),
+    ),
     (
         "mcp login",
         Tui::Button("mcp.sign_in"),
@@ -60,27 +66,27 @@ const COMMANDS: &[(&str, Tui, Mcp)] = &[
     (
         "marketplace add",
         Tui::Button("plugins.add_catalog"),
-        Mcp::NotYet,
+        Mcp::Tool("add_catalog"),
     ),
     (
         "marketplace list",
         Tui::Button("plugins.catalogs"),
-        Mcp::NotYet,
+        Mcp::Tool("list_catalogs"),
     ),
     (
         "marketplace update",
         Tui::Button("plugins.update_catalog"),
-        Mcp::NotYet,
+        Mcp::Tool("update_catalog"),
     ),
     (
         "marketplace remove",
         Tui::Button("plugins.remove_catalog"),
-        Mcp::NotYet,
+        Mcp::Tool("remove_catalog"),
     ),
     (
         "plugin list",
         Tui::Button("plugins.catalog_title"),
-        Mcp::NotYet,
+        Mcp::Tool("list_plugins"),
     ),
     (
         "plugin add",
@@ -92,7 +98,11 @@ const COMMANDS: &[(&str, Tui, Mcp)] = &[
         Tui::Button("plugins.update"),
         Mcp::UserOnly("a plugin brings hooks and servers that run by themselves"),
     ),
-    ("plugin remove", Tui::Button("plugins.remove"), Mcp::NotYet),
+    (
+        "plugin remove",
+        Tui::Button("plugins.remove"),
+        Mcp::Tool("remove_plugin"),
+    ),
     (
         "task new",
         Tui::Button("tasks.choice_new"),
@@ -127,7 +137,11 @@ const COMMANDS: &[(&str, Tui, Mcp)] = &[
         Tui::Button("retro.generate"),
         Mcp::Tool("retro_stats"),
     ),
-    ("retro show", Tui::Button("retro.open"), Mcp::NotYet),
+    (
+        "retro show",
+        Tui::Button("retro.open"),
+        Mcp::Tool("read_retro"),
+    ),
     (
         "retro apply",
         Tui::Button("retro.apply"),
@@ -143,9 +157,17 @@ const COMMANDS: &[(&str, Tui, Mcp)] = &[
         Tui::NotNeeded("it opens the TUI itself"),
         Mcp::UserOnly("a window for the user"),
     ),
-    ("models", Tui::Button("roles.refresh"), Mcp::NotYet),
-    ("agents", Tui::Button("tabs.agents"), Mcp::NotYet),
-    ("doctor", Tui::Button("agents.check"), Mcp::NotYet),
+    (
+        "models",
+        Tui::Button("roles.refresh"),
+        Mcp::Tool("list_models"),
+    ),
+    (
+        "agents",
+        Tui::Button("tabs.agents"),
+        Mcp::Tool("list_agents"),
+    ),
+    ("doctor", Tui::Button("agents.check"), Mcp::Tool("doctor")),
     ("drill", Tui::Button("agents.run_drill"), Mcp::Tool("drill")),
     (
         "drill-agent",

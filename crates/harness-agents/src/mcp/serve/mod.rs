@@ -11,8 +11,10 @@
 
 mod actions;
 mod arguments;
+mod commands;
 mod decisions;
 mod drill;
+mod listing;
 mod note;
 mod read;
 mod tools;
@@ -62,10 +64,14 @@ which role has which): claude, codex, antigravity (Google's models), dsh, dsh+nv
 and acp: any agent that speaks the Agent Client Protocol, such as OpenCode, started with the \
 command in [acp] of harness.toml (for example command = \"opencode\", args = [\"acp\"]); it \
 uses its own login and model. Gemini CLI is hidden: Google no longer serves it with a \
-personal login, so suggest antigravity instead. This server does not change settings: the \
-person picks agents on the Roles tab of `harness tui` or in harness.toml. To check that the \
+personal login, so suggest antigravity instead. The person picks each role's agent on the \
+Roles tab of `harness tui` or in harness.toml. To check that the \
 harness's brakes work on this computer (after an update, on a new computer, before a long \
-unattended run), call drill: a fire drill in a temporary folder that takes a few seconds.";
+unattended run), call drill: a fire drill in a temporary folder that takes a few seconds. \
+list_agents, list_models and doctor show what this computer has; list_secrets (names only), \
+list_catalogs, list_plugins and read_retro show the rest of what the person sees in the TUI. \
+init_project, connect_github, add_catalog, update_catalog, remove_catalog and remove_plugin \
+change settings as the same `harness` commands do: use them when the person asked for it.";
 
 /// The MCP server for one project.
 #[derive(Debug, Clone)]
