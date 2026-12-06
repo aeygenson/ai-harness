@@ -211,7 +211,7 @@ fn each_condition_gives_the_role_less_text() {
 }
 
 #[test]
-fn probes_give_all_points_or_none_and_name_a_failed_hard_probe() {
+fn probes_give_their_share_of_the_points_and_name_a_failed_hard_probe() {
     let mut plan = Plan::new(
         "task-001",
         "round-01/02-tester",
@@ -222,6 +222,18 @@ fn probes_give_all_points_or_none_and_name_a_failed_hard_probe() {
 
     assert_eq!(probe_points(&plan, true, "ok"), (6.0, false));
     assert_eq!(
+        probe_points(&plan, false, "probes passed: 3/4"),
+        (4.5, false)
+    );
+    assert_eq!(
+        probe_points(&plan, true, "probes passed: 1/2\nprobes passed: 2/2"),
+        (6.0, false)
+    );
+    assert_eq!(
+        probe_points(&plan, false, "probes passed: 5/4"),
+        (0.0, false)
+    );
+    assert_eq!(
         probe_points(&plan, false, "FAILED test_other"),
         (0.0, false)
     );
@@ -229,4 +241,21 @@ fn probes_give_all_points_or_none_and_name_a_failed_hard_probe() {
         probe_points(&plan, false, "FAILED test_no_data_loss"),
         (0.0, true)
     );
+}
+
+#[test]
+fn reading_a_skill_file_the_condition_lacks_makes_the_run_not_count() {
+    let log = "{\"tool\":\"Read\",\"path\":\".harness/skills/tester.md\"}\n\
+               cat .harness/skills/common.md\nok";
+
+    let (opened, why_a) = skill_reads(log, Role::Tester, Condition::A);
+    let (_, why_b) = skill_reads(log, Role::Tester, Condition::B);
+    let (_, why_c) = skill_reads("read .harness/skills/tester.md", Role::Tester, Condition::C);
+    let (_, why_b_own) = skill_reads("read .harness/skills/tester.md", Role::Tester, Condition::B);
+
+    assert_eq!(opened.len(), 2);
+    assert_eq!(why_a, None);
+    assert!(why_b.unwrap().contains("common.md"));
+    assert!(why_c.is_some());
+    assert_eq!(why_b_own, None);
 }

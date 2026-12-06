@@ -65,10 +65,10 @@ pub(super) fn definitions() -> Vec<Value> {
         ),
         action(
             "eval_run",
-            "Runs an eval's runs that are not done yet, like `harness eval run <id> --mock`, then saves the scores and report.md and commits them. Only check runs exist yet (mock must be true): a pretend agent repeats the step's verdict, the probes run, no judge; free. A call stops after 2 minutes; call it again to go on with the next runs. Read the result with eval_show.",
+            "Runs an eval's runs that are not done yet, like `harness eval run <id> --mock`, then saves the scores and report.md and commits them. Only check runs here (mock must be true): a pretend agent repeats the step's verdict, the probes run, no judge; free. A call stops after 2 minutes; call it again to go on with the next runs. Real runs take hours and use the person's subscriptions: they start them in the TUI or with `harness eval run <id>` in a terminal. Read the result with eval_show.",
             &json!({
                 "eval_id": { "type": "string", "description": "The eval, for example eval-001." },
-                "mock": { "type": "boolean", "description": "Must be true: runs with real agents are not ready yet." },
+                "mock": { "type": "boolean", "description": "Must be true: real runs are started in the TUI or a terminal." },
             }),
             &["eval_id", "mock"],
         ),
@@ -140,7 +140,9 @@ fn eval_run_words(arguments: &Value) -> Result<Vec<String>, CallError> {
     let id = plain_value("eval_id", text_argument(arguments, "eval_id")?)?;
     if !bool_argument(arguments, "mock")? {
         return Err(CallError::BadArguments(
-            "mock must be true: runs with real agents are not ready yet".into(),
+            "mock must be true: real runs take hours and use the person's subscriptions; \
+             they start them in the TUI or with `harness eval run <id>` in a terminal"
+                .into(),
         ));
     }
     Ok(vec!["eval".into(), "run".into(), id, "--mock".into()])

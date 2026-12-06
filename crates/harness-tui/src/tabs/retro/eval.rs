@@ -4,6 +4,7 @@
 
 use std::sync::mpsc::channel;
 
+use harness_agents::eval::Agents;
 use harness_core::eval::plan::Condition;
 use harness_core::eval::{self, EvalInfo, PlanRequest};
 use harness_core::git::Repo;
@@ -48,7 +49,10 @@ impl App {
             Purpose::PlanEval => self.plan_eval(form),
             Purpose::ShowEval => self.show_eval(form.value(0)),
             Purpose::RunEval => {
-                self.run_eval(form.value(0));
+                // "yes" in English or in the user's language.
+                let answer = form.value(1).trim().to_lowercase();
+                let real = answer == "yes" || answer == self.tr.t("retro.eval_real_yes");
+                self.run_eval(form.value(0), real);
                 Ok(())
             }
             // The report is only read; OK closes it.
@@ -135,13 +139,15 @@ impl App {
                 &tr.f("retro.run_eval_text", &[("list", &list.join("\n"))]),
                 tr.t("retro.run_eval_ok"),
             )
-            .field(tr.t("retro.eval_id"), newest),
+            .field(tr.t("retro.eval_id"), newest)
+            .field(tr.t("retro.eval_real"), tr.t("retro.eval_real_no")),
         ));
     }
 
-    /// OK in «Run eval»: the check runs start in the background, unless roles
-    /// are working (the eval commits in the project, as they do).
-    fn run_eval(&mut self, id: &str) {
+    /// OK in «Run eval»: the runs (`real`: with the real agents and the
+    /// judge) start in the background, unless roles are working (the eval
+    /// commits in the project, as they do).
+    fn run_eval(&mut self, id: &str, real: bool) {
         if self.tasks.as_ref().is_some_and(TasksTab::is_running) {
             self.message = Some(Message::error(self.tr.t("retro.tasks_running")));
             return;
@@ -150,7 +156,12 @@ impl App {
             if retro.is_generating() {
                 return;
             }
-            retro.run_eval(id.trim());
+            let agents = if real {
+                Agents::Live
+            } else {
+                Agents::Mock { judge: None }
+            };
+            retro.run_eval(id.trim(), agents);
             self.message = Some(Message::info(self.tr.t("retro.eval_started")));
         }
     }
@@ -166,16 +177,16 @@ impl App {
 }
 
 impl RetroTab {
-    /// Starts the check runs of the eval `id` in the background; each run's
-    /// line goes to the live log, and `tick` reports the end.
-    pub(super) fn run_eval(&mut self, id: &str) {
+    /// Starts the runs of the eval `id` in the background; each run's line
+    /// goes to the live log, and `tick` reports the end.
+    pub(super) fn run_eval(&mut self, id: &str, agents: Agents) {
         let (log, log_rx) = channel();
         let (done, done_rx) = channel();
         let (root, id_for_runs) = (self.root.clone(), id.to_string());
         let background = Background::start(move |stop| {
             let runs = async {
                 let repo = Repo::open(&root).map_err(|e| e.to_string())?;
-                harness_agents::eval::run_mock(&repo, &id_for_runs, |line| {
+                harness_agents::eval::run(&repo, &id_for_runs, &agents, |line| {
                     let _ = log.send(line.to_string());
                 })
                 .await

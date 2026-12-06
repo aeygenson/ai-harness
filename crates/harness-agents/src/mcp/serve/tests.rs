@@ -2,6 +2,8 @@
 
 use std::fs;
 use std::io::Cursor;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use harness_core::task::handoff::{Handoff, NextStep, Role, Verdict, SCHEMA_VERSION};
 use harness_core::task::scenario::Workflow;
@@ -250,11 +252,17 @@ fn wait_for_change_returns_when_the_state_changes() {
     let mut server = Server::new(root.path());
     server.poll = Duration::from_millis(10);
     let runs = root.path().join(HARNESS_DIR).join("runs");
-    // Another thread plays the user giving more rounds while the agent waits.
+    let answered = Arc::new(AtomicBool::new(false));
+    let stop = Arc::clone(&answered);
+    // Another thread plays the user giving one more round every 200 ms while
+    // the agent waits. More than once: on a busy machine the tool may read
+    // the state it compares with only after the first change.
     let lisa = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(200));
-        let (store, mut state) = TaskStore::open(&runs, "task-001").unwrap();
-        store.add_rounds(&mut state, 5).unwrap();
+        while !stop.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(200));
+            let (store, mut state) = TaskStore::open(&runs, "task-001").unwrap();
+            store.add_rounds(&mut state, 1).unwrap();
+        }
     });
 
     let answer = json_text(&call(
@@ -262,10 +270,11 @@ fn wait_for_change_returns_when_the_state_changes() {
         "wait_for_change",
         &json!({"task": "task-001", "seconds": 30}),
     ));
+    answered.store(true, Ordering::SeqCst);
     lisa.join().unwrap();
 
     assert_eq!(answer["changed"], true);
-    assert_eq!(answer["max_rounds"], 10);
+    assert!(answer["max_rounds"].as_u64().unwrap() > 5, "{answer}");
 }
 
 #[test]

@@ -1,12 +1,16 @@
 //! `harness eval ...`: plan an eval of a finished step (does a piece of
-//! text make the role's work better?), run it and show its report. Only
-//! check runs (`--mock`) exist yet; see `harness_core::eval`.
+//! text make the role's work better?), run it and show its report; see
+//! `harness_core::eval`.
 
+use std::io::Write as _;
 use std::path::Path;
 
 use anyhow::{anyhow, bail, Result};
 use clap::Subcommand;
-use harness_core::eval::{self, plan::Condition, PlanRequest};
+
+use harness_agents::eval::Agents;
+use harness_core::eval::{self, plan::Condition, session, PlanRequest};
+use harness_core::git::Repo;
 
 use crate::open_repo;
 use crate::tasks::until_stopped;
@@ -36,10 +40,14 @@ pub(crate) enum EvalCommand {
     Run {
         /// The eval, for example `eval-001`.
         eval_id: String,
-        /// A check run: a pretend agent repeats the step's verdict, the
-        /// probes run, no judge. Free; the only kind of run for now.
+        /// Check runs: a pretend agent repeats the step's verdict, the
+        /// probes run, no judge. Free; shows that the eval works.
         #[arg(long)]
         mock: bool,
+        /// Start real runs without asking first (they use the agents'
+        /// subscriptions or paid API).
+        #[arg(long)]
+        yes: bool,
     },
     /// Show an eval's runs, scores and result; without an id, list the evals.
     Show {
@@ -68,14 +76,16 @@ pub(crate) async fn eval(project: &Path, command: EvalCommand) -> Result<()> {
             println!("Planned {id}: .harness/evals/{id}/plan.toml (committed).");
             println!("Edit it before the first run if needed; `harness eval show {id}` shows it.");
         }
-        EvalCommand::Run { eval_id, mock } => {
-            if !mock {
-                bail!(
-                    "runs with real agents are not ready yet; `harness eval run {eval_id} --mock` \
-                     checks the whole eval for free"
-                );
-            }
-            until_stopped(run_mock(&repo, &eval_id)).await?;
+        EvalCommand::Run { eval_id, mock, yes } => {
+            let agents = if mock {
+                Agents::Mock { judge: None }
+            } else {
+                if !yes && !confirm(&repo, &eval_id)? {
+                    bail!("nothing was started");
+                }
+                Agents::Live
+            };
+            until_stopped(run(&repo, &eval_id, &agents)).await?;
         }
         EvalCommand::Show { eval_id: Some(id) } => {
             print!("{}", eval::report(&repo, &id)?);
@@ -93,14 +103,37 @@ pub(crate) async fn eval(project: &Path, command: EvalCommand) -> Result<()> {
     Ok(())
 }
 
-/// The check runs of `id`, one line per run, then the report.
-async fn run_mock(repo: &harness_core::git::Repo, id: &str) -> Result<()> {
-    println!("Check runs of {id} (pretend agent, no judge):");
-    let report = harness_agents::eval::run_mock(repo, id, |line| println!("  {line}"))
+/// The runs of `id`, one line per run, then the report.
+async fn run(repo: &Repo, id: &str, agents: &Agents) -> Result<()> {
+    match agents {
+        Agents::Mock { .. } => println!("Check runs of {id} (pretend agent, no judge):"),
+        Agents::Live => println!("Runs of {id}:"),
+    }
+    let report = harness_agents::eval::run(repo, id, agents, |line| println!("  {line}"))
         .await
         .map_err(|e| anyhow!(e))?;
     print!("\n{report}");
     Ok(())
+}
+
+/// Says what real runs of `id` will start and asks to type `yes`.
+fn confirm(repo: &Repo, id: &str) -> Result<bool> {
+    let session = session::begin(repo, id)?;
+    let left = session.runs_left();
+    let plan = &session.plan;
+    println!(
+        "This starts {left} runs of {} as the {} and {left} of {} as the judge, one after \
+         another, on their subscriptions (or paid API, as for dsh). It can take hours, and the \
+         project's tasks cannot run meanwhile.",
+        plan.agent.as_str(),
+        session.frozen.role,
+        plan.judge.as_str()
+    );
+    print!("Type yes to start: ");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(answer.trim().eq_ignore_ascii_case("yes"))
 }
 
 /// `A`, `B` or `C` for `--conditions`.
