@@ -2,32 +2,13 @@
 //! check the brakes for the user (see `crate::drill`).
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-
-use harness_core::text::safe;
 
 /// Runs `harness drill` (a few seconds) and returns its lines. `Err` holds the
 /// lines too when a brake failed, or why the program could not start.
 pub(super) fn drill(harness: &Path) -> Result<String, String> {
     // A program of its own, as from the command line: the drill needs an
     // async runtime and starts `harness` again as its pretend agent.
-    let output = Command::new(harness)
-        .arg("drill")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("cannot start {}: {e}", harness.display()))?;
-    let printed = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    // Shown to an agent: no control characters, as for every other output.
-    let printed = safe(printed.trim_end());
-    if output.status.success() {
-        Ok(printed)
-    } else {
-        Err(printed)
-    }
+    super::commands::run(harness, None, &["drill"])
 }
 
 #[cfg(test)]
