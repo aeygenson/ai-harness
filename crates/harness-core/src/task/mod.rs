@@ -21,6 +21,7 @@ pub mod branch;
 pub mod commands;
 mod diff;
 pub mod facts;
+pub(crate) mod folders;
 pub mod handoff;
 mod leftovers;
 pub mod manifest;

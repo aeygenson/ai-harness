@@ -10,6 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::git::{GitError, Repo, HARNESS_DIR};
+use crate::task::folders::same_folder;
 
 /// Folders in `.harness/` that hold the harness's own records, not settings:
 /// they change as tasks run and are left out.
@@ -56,14 +57,6 @@ fn add_files(dir: &Path, top: bool, files: &mut Vec<PathBuf>) {
             Ok(_) => files.push(path),
             Err(_) => {}
         }
-    }
-}
-
-/// Do `a` and `b` name the same folder? Git may spell a path differently.
-fn same_folder(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
     }
 }
 

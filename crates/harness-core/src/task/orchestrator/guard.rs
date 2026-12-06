@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use super::{GitAfterRole, RunError, StopReason};
 use crate::git::{GitError, LocalConfig, Repo};
 use crate::task::agent_stubs::MissingStubs;
+use crate::task::folders::resolved;
 use crate::task::handoff::Role;
 use crate::task::tripwire::{self, Changes, Snapshot, Watched};
 use crate::text;
@@ -16,6 +17,8 @@ const GIT_ERROR_CHARS: usize = 300;
 
 /// The state before one attempt of a role.
 pub(super) struct Before {
+    /// Git's own folder, resolved before the role: a link the role puts in
+    /// place of `.git` then points somewhere else than this.
     git_dir: PathBuf,
     head: Option<String>,
     branch: Option<String>,
@@ -38,7 +41,7 @@ impl Before {
         // unwatched run (the user's own Claude Code) would hide that.
         tripwire::remove_leftover_sandbox_folder(&git_dir);
         Ok(Self {
-            git_dir,
+            git_dir: resolved(&git_dir),
             head: repo.head()?,
             branch: repo.current_branch()?,
             branch_heads: repo.branch_heads()?,
@@ -141,11 +144,16 @@ impl Before {
     fn git_changed(&self, repo: &Repo) -> Result<bool, GitError> {
         // With a broken `.git` git may find a repository further up instead
         // (a project inside another one), whose commits mean nothing here.
+        // Compared as folders, not as text: git may name the same folder
+        // another way, for example in full once Claude Code's sandbox has
+        // left a `commondir` file (holding ".") in `.git`.
         let git_dir = repo.git_common_dir()?;
-        if git_dir != self.git_dir {
+        if resolved(&git_dir) != self.git_dir {
+            // The path can come from a file the agent wrote: cleaned for display.
+            let shown = text::safe_line(&git_dir.display().to_string(), GIT_ERROR_CHARS);
             return Err(GitError::Failed {
                 command: "rev-parse --git-common-dir".to_string(),
-                stderr: format!("git now finds another repository: {}", git_dir.display()),
+                stderr: format!("git now finds another repository: {shown}"),
             });
         }
         Ok(repo.head()? != self.head
@@ -282,6 +290,57 @@ mod tests {
         assert!(!folder.join("package.json").exists());
         assert!(folder.join("notes.md").exists());
         assert!(folder.join(".npmrc").exists());
+    }
+
+    #[test]
+    fn claude_codes_stubs_inside_git_do_not_look_like_another_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        Repo::init(dir.path()).unwrap();
+        fs::write(dir.path().join("a.txt"), "a").unwrap();
+        // The project named another way than git names it (like `harness`
+        // started without `-C`), so git's answers are not taken word for word.
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        let repo = Repo::open(&dir.path().join("sub").join("..")).unwrap();
+        repo.commit_all("first").unwrap();
+        let watched = Watched::for_repo(&repo).unwrap();
+        let before = Before::take(&repo, &watched).unwrap();
+        // What Claude Code's sandbox writes into `.git` when it starts (seen
+        // with Claude Code on Linux, 2026-12): git then names `.git` in full.
+        fs::write(dir.path().join(".git/commondir"), ".\n").unwrap();
+        fs::write(dir.path().join(".git/config.worktree"), "").unwrap();
+
+        let stop = before.check(&repo, &watched, Role::Architect).unwrap();
+
+        assert_eq!(stop, None);
+    }
+
+    #[test]
+    fn a_commondir_pointing_at_another_repository_stops_the_task() {
+        let dir = tempfile::tempdir().unwrap();
+        // The name holds a control character the message must not show
+        // (Windows refuses control characters in names, `\u{7f}` it allows).
+        let other = dir.path().join("other\u{7f}");
+        fs::create_dir(&other).unwrap();
+        Repo::init(&other).unwrap();
+        let root = dir.path().join("app");
+        fs::create_dir(&root).unwrap();
+        let repo = Repo::init(&root).unwrap();
+        fs::write(root.join("a.txt"), "a").unwrap();
+        repo.commit_all("first").unwrap();
+        let watched = Watched::default();
+        let before = Before::take(&repo, &watched).unwrap();
+        // An agent sends git to another repository's objects and branches.
+        fs::write(
+            root.join(".git/commondir"),
+            other.join(".git").to_str().unwrap(),
+        )
+        .unwrap();
+
+        let checked = before.check(&repo, &watched, Role::Developer);
+
+        let error = checked.expect_err("another repository").to_string();
+        assert!(error.contains("another repository"), "{error}");
+        assert!(!error.contains('\u{7f}'), "{error:?}");
     }
 
     #[test]
