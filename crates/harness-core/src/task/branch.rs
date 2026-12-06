@@ -10,10 +10,11 @@
 //! while their pull requests wait to be merged.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::config::Config;
 use crate::git::{GitError, Repo, HARNESS_DIR};
+use crate::task::folders::same_folder;
 use crate::task::store::{following_task_id, task_ids, StoreError};
 
 /// Every task branch starts with this, so the harness's branches are easy to
@@ -177,15 +178,6 @@ fn main_folder(repo: &Repo) -> Result<PathBuf, BranchError> {
         .map_or_else(|| repo.root().to_path_buf(), |tree| tree.path))
 }
 
-/// Do `a` and `b` name the same folder? Git may give a path in another
-/// spelling (`/private/tmp` on macOS, `/` on Windows), so both are resolved.
-fn same_folder(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
-    }
-}
-
 /// A task and the working folder it lives in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskPlace {
@@ -246,6 +238,7 @@ pub fn next_task_id(repo: &Repo) -> Result<String, BranchError> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
 
     use super::*;
 
