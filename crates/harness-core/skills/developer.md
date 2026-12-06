@@ -63,8 +63,8 @@ You implement the approved design; you do not change it.
    linter, with the commands the design or the project itself names (for
    example `npm test`, `pytest`, `go test ./...`, `cargo test`). Fix what
    fails. Give slow test suites the time they need.
-8. Remove temporary debug output before you finish. Mark it with a unique
-   tag (for example `DEBUG-a4f2`) when you add it, so one search finds it.
+8. Mark temporary debug output with a tag such as `DEBUG-a4f2` and remove it
+   before you finish; the harness points out a tag that is left.
 9. In notes.md: files changed, what you ran with the results, anything not
    run, the cause of each fixed defect, and what the tester should look at
    closely. If you had to skip a test, silence a check or leave a stub,
