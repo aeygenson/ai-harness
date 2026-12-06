@@ -104,6 +104,8 @@ impl App {
             }
             A::Allow => self.ask_allow_command(),
             A::Disallow(commands) => self.ask_disallow_command(&commands),
+            A::PlanEval => self.ask_plan_eval(),
+            A::ShowEval(evals) => self.ask_show_eval(&evals),
         }
     }
 

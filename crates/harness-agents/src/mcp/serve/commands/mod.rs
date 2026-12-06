@@ -150,6 +150,12 @@ mod tests {
             ("list_models", json!({}), "models"),
             ("list_agents", json!({}), "agents"),
             ("doctor", json!({}), "doctor"),
+            ("eval_show", json!({}), "eval\nshow"),
+            (
+                "eval_show",
+                json!({"eval_id": "eval-002"}),
+                "eval\nshow\neval-002",
+            ),
             ("init_project", json!({}), "init"),
         ];
         for (name, arguments, expected) in cases {
@@ -176,6 +182,7 @@ mod tests {
             ("read_retro", json!({"number": "--all"})),
             ("read_retro", json!({})),
             ("list_plugins", json!({"agent": "--help"})),
+            ("eval_show", json!({"eval_id": "../x"})),
         ] {
             let answer = call(&folders, name, &arguments).unwrap();
             assert!(

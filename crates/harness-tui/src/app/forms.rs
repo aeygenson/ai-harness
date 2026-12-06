@@ -75,13 +75,13 @@ impl App {
                 self.apply_plugin_update(prepared);
                 Ok(())
             }
-            Purpose::GenerateRetro => {
-                self.generate_retro(form.value(0));
-                Ok(())
-            }
             Purpose::ApplyProposals(dir, ids) => self.apply_proposals(dir, ids),
             Purpose::AllowCommand => self.allow_command(form.value(0), true),
             Purpose::DisallowCommand => self.allow_command(form.value(0), false),
+            Purpose::GenerateRetro
+            | Purpose::PlanEval
+            | Purpose::ShowEval
+            | Purpose::EvalReport => self.submit_retro(&purpose, &form),
             Purpose::RunAgentCommand {
                 name,
                 action,

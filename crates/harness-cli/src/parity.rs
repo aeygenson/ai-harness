@@ -148,6 +148,16 @@ const COMMANDS: &[(&str, Tui, Mcp)] = &[
         Mcp::UserOnly("it changes the roles' skills and settings"),
     ),
     (
+        "eval plan",
+        Tui::Button("retro.eval"),
+        Mcp::Tool("eval_plan"),
+    ),
+    (
+        "eval show",
+        Tui::Button("retro.eval_results"),
+        Mcp::Tool("eval_show"),
+    ),
+    (
         "allow-command",
         Tui::Button("retro.allow"),
         Mcp::UserOnly("it widens what a role may run"),

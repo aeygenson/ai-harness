@@ -1,0 +1,122 @@
+//! The Retro tab's «Check skills» and «Eval results»: plan an eval of a
+//! finished step and read its report, as `harness eval plan` and
+//! `harness eval show` do.
+
+use harness_core::eval::plan::Condition;
+use harness_core::eval::{self, EvalInfo, PlanRequest};
+use harness_core::git::Repo;
+
+use crate::tabs::tasks::TasksTab;
+use crate::ui::message::Message;
+use crate::ui::Form;
+use crate::{App, Purpose};
+
+impl App {
+    /// «Check skills»: a form for the task, the step, the conditions and the
+    /// number of runs, unless roles are working.
+    pub(super) fn ask_plan_eval(&mut self) {
+        if self.tasks.as_ref().is_some_and(TasksTab::is_running) {
+            self.message = Some(Message::error(self.tr.t("retro.tasks_running")));
+            return;
+        }
+        let tr = &self.tr;
+        self.form = Some((
+            Purpose::PlanEval,
+            Form::new(
+                tr.t("retro.eval_title"),
+                tr.t("retro.eval_text"),
+                tr.t("retro.eval_ok"),
+            )
+            .field(tr.t("retro.eval_task"), "")
+            .field(tr.t("retro.eval_step"), "")
+            .field(tr.t("retro.eval_conditions"), "A,B,C")
+            .field(tr.t("retro.eval_replicates"), "3"),
+        ));
+    }
+
+    /// OK in «Generate» or one of the eval forms. Other forms do not come here.
+    pub(crate) fn submit_retro(&mut self, purpose: &Purpose, form: &Form) -> Result<(), String> {
+        match purpose {
+            Purpose::GenerateRetro => {
+                self.generate_retro(form.value(0));
+                Ok(())
+            }
+            Purpose::PlanEval => self.plan_eval(form),
+            Purpose::ShowEval => self.show_eval(form.value(0)),
+            // The report is only read; OK closes it.
+            _ => Ok(()),
+        }
+    }
+
+    /// OK in «Check skills»: the plan is written and committed.
+    fn plan_eval(&mut self, form: &Form) -> Result<(), String> {
+        let conditions = form
+            .value(2)
+            .split(',')
+            .filter(|c| !c.trim().is_empty())
+            .map(str::parse::<Condition>)
+            .collect::<Result<Vec<_>, _>>()?;
+        let replicates = form
+            .value(3)
+            .trim()
+            .parse::<u32>()
+            .map_err(|_not_a_number| self.tr.t("retro.eval_bad_replicates").to_string())?;
+        let request = PlanRequest {
+            task: form.value(0).trim().to_string(),
+            step: form.value(1).trim().to_string(),
+            conditions: Some(conditions),
+            replicates: Some(replicates),
+        };
+        let repo = self.project_repo()?;
+        let id = eval::create(&repo, &request).map_err(|e| e.to_string())?;
+        self.message = Some(Message::info(
+            self.tr.f("retro.eval_planned", &[("id", &id)]),
+        ));
+        Ok(())
+    }
+
+    /// «Eval results»: a form that lists the evals, with the newest filled in.
+    pub(super) fn ask_show_eval(&mut self, evals: &[EvalInfo]) {
+        let tr = &self.tr;
+        let list: Vec<String> = evals
+            .iter()
+            .map(|info| format!("{}  {}  {}", info.id, info.stage.as_str(), info.what))
+            .collect();
+        let newest = evals.last().map_or("", |info| info.id.as_str());
+        self.form = Some((
+            Purpose::ShowEval,
+            Form::new(
+                tr.t("retro.evals_title"),
+                &tr.f("retro.evals_text", &[("list", &list.join("\n"))]),
+                tr.t("retro.evals_ok"),
+            )
+            .field(tr.t("retro.eval_id"), newest),
+        ));
+    }
+
+    /// OK in «Eval results»: the report opens in a window of its own.
+    fn show_eval(&mut self, id: &str) -> Result<(), String> {
+        let id = id.trim();
+        let repo = self.project_repo()?;
+        let text = eval::report(&repo, id).map_err(|e| e.to_string())?;
+        let tr = &self.tr;
+        self.form = Some((
+            Purpose::EvalReport,
+            Form::new(
+                &tr.f("retro.report_title", &[("id", &id)]),
+                &text,
+                tr.t("retro.report_ok"),
+            ),
+        ));
+        Ok(())
+    }
+
+    /// The open project as a git repository.
+    fn project_repo(&self) -> Result<Repo, String> {
+        let root = self
+            .project
+            .as_ref()
+            .ok_or_else(|| self.tr.t("retro.allow_no_project").to_string())?;
+        Repo::open(root).map_err(|e| e.to_string())
+    }
+}

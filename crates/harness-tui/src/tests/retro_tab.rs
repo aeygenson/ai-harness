@@ -312,3 +312,45 @@ fn a_retrospective_of_one_task_counts_only_that_task() {
     assert!(stats.contains("task-002"), "{stats}");
     assert!(!stats.contains("task-001"), "{stats}");
 }
+
+#[test]
+fn an_eval_is_planned_and_its_report_shown_as_with_the_command_line() {
+    let env = Env::new();
+    let (root, mut app) = empty_project(&env);
+    let repo = Repo::open(&root).unwrap();
+    orchestrator::create_task(&repo, "task-001", "Build a parser", Workflow::Task, 5).unwrap();
+    let step = root.join(".harness/runs/task-001/round-01/01-architect");
+    std::fs::create_dir_all(&step).unwrap();
+    std::fs::write(step.join("handoff.json"), "{}").unwrap();
+    repo.commit_all("task-001 designed").unwrap();
+    key(&mut app, KeyCode::Char('6'));
+
+    // No eval yet: «Eval results» says how to plan one.
+    click(&mut app, " Eval results ");
+    let (message, problem) = shown(&app);
+    assert!(problem && message.contains("No evals yet"), "{message}");
+
+    // As `harness eval plan task-001 --step round-01/01-architect --replicates 2`.
+    click(&mut app, " Check skills ");
+    type_text(&mut app, "task-001");
+    key(&mut app, KeyCode::Tab);
+    type_text(&mut app, "round-01/01-architect");
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Backspace);
+    type_text(&mut app, "2");
+    key(&mut app, KeyCode::Enter);
+    let (message, problem) = shown(&app);
+    assert!(
+        !problem && message.contains("Eval eval-001 planned"),
+        "{message}"
+    );
+    assert_eq!(repo.changed_files().unwrap(), Vec::<String>::new());
+
+    // As `harness eval show eval-001`: the newest is filled in.
+    key(&mut app, KeyCode::Char('w'));
+    assert_eq!(app.form.as_ref().unwrap().1.value(0), "eval-001");
+    key(&mut app, KeyCode::Enter);
+    let text = screen(&mut app);
+    assert!(text.contains("No runs yet (6 planned)"), "{text}");
+}

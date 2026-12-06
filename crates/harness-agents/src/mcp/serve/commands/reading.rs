@@ -52,6 +52,14 @@ pub(super) fn definitions() -> Vec<Value> {
             &[],
         ),
         tool(
+            "eval_show",
+            "An eval's runs, scores and what the rule says, like `harness eval show`; without eval_id, the list of evals.",
+            &json!({
+                "eval_id": { "type": "string", "description": "The eval, for example eval-001." },
+            }),
+            &[],
+        ),
+        tool(
             "doctor",
             "Checks that the programs and agents the harness needs are here, like `harness doctor`, with what to do about anything missing.",
             &json!({}),
@@ -70,6 +78,7 @@ pub(super) fn words(name: &str, arguments: &Value) -> Option<Result<Vec<String>,
         "doctor" => &["doctor"],
         "list_plugins" => return Some(plugin_words(arguments)),
         "read_retro" => return Some(retro_words(arguments)),
+        "eval_show" => return Some(eval_words(arguments)),
         _ => return None,
     };
     Some(Ok(fixed.iter().map(|w| (*w).to_string()).collect()))
@@ -100,4 +109,19 @@ fn retro_words(arguments: &Value) -> Result<Vec<String>, CallError> {
         )));
     }
     Ok(vec!["retro".into(), "show".into(), number.to_string()])
+}
+
+/// `eval show`, with the eval's id when given; it must look like `eval-001`.
+fn eval_words(arguments: &Value) -> Result<Vec<String>, CallError> {
+    let mut words = vec!["eval".to_string(), "show".to_string()];
+    if let Some(id) = optional_text_argument(arguments, "eval_id")? {
+        let digits = id.strip_prefix("eval-").unwrap_or_default();
+        if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+            return Err(CallError::BadArguments(format!(
+                "eval_id {id:?}: an eval is named like eval-001"
+            )));
+        }
+        words.push(id.to_string());
+    }
+    Ok(words)
 }
