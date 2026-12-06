@@ -1,6 +1,9 @@
 //! Runs the Claude Code adapter against a fake `claude` (`harness-fake`).
 //! It checks the real process handling (environment, standard input, time-out,
 //! reading the output) without a subscription or internet.
+// Integration tests are always built with `cfg(test)`. Saying it here lets
+// clippy accept `.unwrap()` in the helper functions too (clippy.toml).
+#![cfg(test)]
 
 use std::fs;
 use std::path::{Path, PathBuf};

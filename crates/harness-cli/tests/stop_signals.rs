@@ -4,6 +4,9 @@
 //!
 //! Sending these signals is how Linux and macOS close a terminal; Windows
 //! has no such signal to send from a test, so this file runs only on Unix.
+// Integration tests are always built with `cfg(test)`. Saying it here lets
+// clippy accept `.unwrap()` in the helper functions too (clippy.toml).
+#![cfg(test)]
 #![cfg(unix)]
 
 use std::fs;

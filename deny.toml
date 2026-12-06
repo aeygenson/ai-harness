@@ -21,3 +21,8 @@ unknown-git = "deny"
 [bans]
 # Two versions of one library are normal (they come with other libraries).
 multiple-versions = "allow"
+# AGENTS.md: every dependency has a version constraint; `*` is refused.
+wildcards = "deny"
+# The workspace's own crates are path dependencies without a version; they are
+# never published, so a path is enough for them.
+allow-wildcard-paths = true

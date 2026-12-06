@@ -1,6 +1,9 @@
 //! The real `harness run` in a project on GitHub: the task gets its own
 //! folder next to the project, the agent works there, and the project
 //! folder stays on its branch.
+// Integration tests are always built with `cfg(test)`. Saying it here lets
+// clippy accept `.unwrap()` in the helper functions too (clippy.toml).
+#![cfg(test)]
 
 use std::fs;
 use std::path::Path;

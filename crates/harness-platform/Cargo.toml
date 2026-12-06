@@ -3,6 +3,7 @@ name = "harness-platform"
 version = "0.11.0"
 edition = "2021"
 license.workspace = true
+publish.workspace = true
 
 # Only for catching the stop signals (see `stop`): the rest of the harness
 # already runs on tokio, so this adds no new crate.

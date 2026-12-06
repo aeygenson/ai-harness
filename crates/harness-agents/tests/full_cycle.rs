@@ -1,6 +1,9 @@
 //! Runs the whole loop of four roles with the mock agent.
 //! Files in `tests/` are integration tests: they use the crates from outside,
 //! exactly like the CLI will.
+// Integration tests are always built with `cfg(test)`. Saying it here lets
+// clippy accept `.unwrap()` in the helper functions too (clippy.toml).
+#![cfg(test)]
 
 use std::collections::BTreeMap;
 use std::fs;

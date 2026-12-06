@@ -1,5 +1,8 @@
 //! The user's stop buttons, through the whole run loop with the mock agent:
 //! «Stop after this step», «Stop now», and what happens after them.
+// Integration tests are always built with `cfg(test)`. Saying it here lets
+// clippy accept `.unwrap()` in the helper functions too (clippy.toml).
+#![cfg(test)]
 
 use std::collections::BTreeMap;
 use std::fs;

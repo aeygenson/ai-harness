@@ -13,6 +13,10 @@ use harness_core::task::agent::{AgentOutcome, AgentRunner, RoleJob, RunEnd};
 use harness_core::task::handoff::{Handoff, Issue, NextStep, Role, Severity, Verdict};
 use harness_core::task::stop_request::StopWhen;
 
+/// Why a lock of the mock can fail: another thread panicked while it held it,
+/// which only happens in a test that is already broken.
+const LOCK_POISONED: &str = "a test thread panicked while it held the mock's lock";
+
 /// What the mock does the next time a given role runs.
 #[derive(Debug, Clone)]
 pub enum MockStep {
@@ -140,7 +144,7 @@ impl MockAgent {
     pub fn then(self, role: Role, step: MockStep) -> Self {
         self.script
             .lock()
-            .unwrap()
+            .expect(LOCK_POISONED)
             .entry(role)
             .or_default()
             .push_back(step);
@@ -153,7 +157,7 @@ impl MockAgent {
     ///
     /// Only if another thread panicked while it held the mock's lock (a broken test).
     pub fn calls(&self) -> Vec<Role> {
-        self.calls.lock().unwrap().clone()
+        self.calls.lock().expect(LOCK_POISONED).clone()
     }
 
     /// The prompt of every run, in order. Useful in tests.
@@ -162,13 +166,13 @@ impl MockAgent {
     ///
     /// Only if another thread panicked while it held the mock's lock (a broken test).
     pub fn prompts(&self) -> Vec<String> {
-        self.prompts.lock().unwrap().clone()
+        self.prompts.lock().expect(LOCK_POISONED).clone()
     }
 
     fn next_step(&self, role: Role) -> MockStep {
         self.script
             .lock()
-            .unwrap()
+            .expect(LOCK_POISONED)
             .get_mut(&role)
             .and_then(VecDeque::pop_front)
             .unwrap_or(MockStep::WriteNothing)
@@ -265,8 +269,11 @@ impl AgentRunner for MockAgent {
     // Most steps are done at once; only `WorkUntilStopped` waits (without
     // blocking the thread, so the run can still be dropped).
     fn run(&self, job: &RoleJob) -> impl Future<Output = AgentOutcome> + Send {
-        self.calls.lock().unwrap().push(job.role);
-        self.prompts.lock().unwrap().push(job.prompt.clone());
+        self.calls.lock().expect(LOCK_POISONED).push(job.role);
+        self.prompts
+            .lock()
+            .expect(LOCK_POISONED)
+            .push(job.prompt.clone());
         let log = format!("mock {:?}, round {}", job.role, job.round);
         let step = self.next_step(job.role);
         async move {
