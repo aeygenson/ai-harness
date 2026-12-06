@@ -12,6 +12,7 @@ mod details;
 mod draw;
 mod events;
 mod form;
+mod sign_in;
 mod tab;
 
 pub(crate) use form::{form_values, server_from};

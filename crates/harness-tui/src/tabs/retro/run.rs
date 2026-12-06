@@ -21,16 +21,17 @@ use crate::ui::message::Message;
 
 impl RetroTab {
     /// Starts «Generate» in the background; the agent writes in `language`.
-    pub fn generate(&mut self, builder: RetroBuilder, language: &str) {
+    pub fn generate(&mut self, builder: RetroBuilder, language: &str, task: Option<&str>) {
         if self.generating.is_some() {
             return;
         }
         let (log, log_rx) = channel();
         let (done, done_rx) = channel();
         let (root, language) = (self.root.clone(), language.to_string());
+        let task = task.map(str::to_string);
         let background = Background::start(move |stop| {
             process::set_live_log(Some(log));
-            let result = generate(&root, builder, &language, stop);
+            let result = generate(&root, builder, &language, task.as_deref(), stop);
             process::set_live_log(None);
             let _ = done.send(result);
         });
@@ -72,12 +73,13 @@ impl RetroTab {
     }
 }
 
-/// «Generate»: the statistics of every task, then the agent's lessons and
-/// proposals. Returns the number of the new retrospective.
+/// «Generate»: the statistics of every task (or only of `task`), then the
+/// agent's lessons and proposals. Returns the number of the new retrospective.
 pub(super) fn generate(
     root: &Path,
     builder: RetroBuilder,
     language: &str,
+    task: Option<&str>,
     stop: oneshot::Receiver<()>,
 ) -> Result<String, String> {
     let repo = Repo::open(root).map_err(|e| e.to_string())?;
@@ -85,7 +87,7 @@ pub(super) fn generate(
     // Everything the agent needs is checked before anything is saved.
     ops::check_clean(&repo).map_err(|e| e.to_string())?;
     let agent = builder(&config).map_err(|e| e.to_string())?;
-    let (dir, stats) = ops::save_stats(&repo, None, Some(&config)).map_err(|e| e.to_string())?;
+    let (dir, stats) = ops::save_stats(&repo, task, Some(&config)).map_err(|e| e.to_string())?;
     let number = dir
         .file_name()
         .unwrap_or_default()

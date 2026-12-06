@@ -43,6 +43,7 @@ impl McpTab {
             KeyCode::Char('n') => return self.press(McpButton::New, roles),
             KeyCode::Char('f') => return self.open_catalog(),
             KeyCode::Char('i') => return self.press(McpButton::SignIn, roles),
+            KeyCode::Char('o') => return self.press(McpButton::SignOut, roles),
             KeyCode::Char('e') => return self.press(McpButton::Edit, roles),
             KeyCode::Delete => return self.press(McpButton::Remove, roles),
             _ => {}
@@ -80,11 +81,25 @@ impl McpTab {
                 }
                 _ => Action::None,
             },
+            McpButton::SignOut => match current {
+                Some(name) if self.can_sign_out(&name, roles) => Action::SignOut(name),
+                _ => Action::None,
+            },
             McpButton::Secret => match current {
                 Some(name) => Action::Secret(self.secret_to_ask(&name, roles)),
                 None => Action::None,
             },
         }
+    }
+
+    /// Can the web server `name` be signed out of now? Only when it is
+    /// signed in and no sign-in is going on.
+    pub(super) fn can_sign_out(&self, name: &str, roles: &RolesTab) -> bool {
+        self.signing.is_none()
+            && roles
+                .servers()
+                .get(name)
+                .is_some_and(|server| is_oauth(server) && self.signed_in(name, server))
     }
 
     /// The secret of server `name` to ask for: the first one not saved yet,

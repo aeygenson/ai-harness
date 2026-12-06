@@ -76,11 +76,12 @@ impl App {
                 Ok(())
             }
             Purpose::GenerateRetro => {
-                self.generate_retro();
+                self.generate_retro(form.value(0));
                 Ok(())
             }
             Purpose::ApplyProposals(dir, ids) => self.apply_proposals(dir, ids),
-            Purpose::AllowCommand => self.allow_command(form.value(0)),
+            Purpose::AllowCommand => self.allow_command(form.value(0), true),
+            Purpose::DisallowCommand => self.allow_command(form.value(0), false),
             Purpose::RunAgentCommand {
                 name,
                 action,

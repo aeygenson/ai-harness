@@ -49,6 +49,8 @@ pub enum McpButton {
     Check,
     /// Signs in to the selected web server in the browser.
     SignIn,
+    /// Forgets the sign-in of the selected web server.
+    SignOut,
     /// Opens the catalog of the MCP registry.
     OpenCatalog,
 }
@@ -83,6 +85,8 @@ pub enum Action {
     Secret(String),
     /// Sign in to this web server in the browser.
     SignIn(String),
+    /// Forget the sign-in of this web server.
+    SignOut(String),
     /// Ask what to search in the registry; the last search offered.
     Search(String),
     /// Open the «New server» form with this server from the registry.

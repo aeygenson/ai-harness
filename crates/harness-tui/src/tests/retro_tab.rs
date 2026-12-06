@@ -264,4 +264,51 @@ fn a_refused_check_is_shown_and_the_user_types_what_to_allow() {
         ["trivy fs"]
     );
     assert_eq!(repo.changed_files().unwrap(), Vec::<String>::new());
+
+    // «Take a command away» lists what is allowed and offers the first one,
+    // as `harness allow-command security trivy fs --remove` does.
+    click(&mut app, " Take a command away ");
+    let form = &app.form.as_ref().unwrap().1;
+    assert_eq!(form.value(0), "trivy fs");
+    assert!(screen(&mut app).contains("may also run: trivy fs."));
+    key(&mut app, KeyCode::Enter);
+    let (message, problem) = shown(&app);
+    assert!(
+        !problem
+            && message == "The security role may no longer run «trivy fs»: saved and committed",
+        "{message}"
+    );
+    assert_eq!(
+        config(&root).roles[&Role::Security].extra_commands,
+        Vec::<String>::new()
+    );
+    assert_eq!(repo.changed_files().unwrap(), Vec::<String>::new());
+    // Nothing left to take away: the key does nothing.
+    key(&mut app, KeyCode::Char('d'));
+    assert!(app.form.is_none());
+}
+
+#[test]
+fn a_retrospective_of_one_task_counts_only_that_task() {
+    let env = Env::new();
+    let (root, mut app) = empty_project(&env);
+    app.retro_builder = mock_retro;
+    let repo = Repo::open(&root).unwrap();
+    orchestrator::create_task(&repo, "task-001", "Build a parser", Workflow::Task, 5).unwrap();
+    orchestrator::create_task(&repo, "task-002", "Write the docs", Workflow::Task, 5).unwrap();
+    key(&mut app, KeyCode::Char('6'));
+
+    // As `harness retro task-002 --suggest`: the task goes into the form.
+    click(&mut app, " Generate ");
+    assert!(screen(&mut app).contains("Only this task"));
+    type_text(&mut app, "task-002");
+    key(&mut app, KeyCode::Enter);
+    wait_retro(&mut app);
+
+    let (message, problem) = shown(&app);
+    assert!(!problem, "{message}");
+    let retro = app.retro.as_ref().unwrap().current().unwrap();
+    let stats = retro.stats.as_deref().unwrap();
+    assert!(stats.contains("task-002"), "{stats}");
+    assert!(!stats.contains("task-001"), "{stats}");
 }

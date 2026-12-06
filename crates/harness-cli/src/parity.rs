@@ -13,8 +13,6 @@ enum Tui {
     /// A button or key whose label is this translation key (`section.key`
     /// in `crates/harness-tui/locales/*.toml`).
     Button(&'static str),
-    /// Not in the TUI yet: a known gap that still has to be closed.
-    Missing,
     /// Needs no button, for the reason given.
     NotNeeded(&'static str),
 }
@@ -54,7 +52,11 @@ const COMMANDS: &[(&str, Tui, Mcp)] = &[
         Tui::Button("mcp.sign_in"),
         Mcp::UserOnly("the user signs in in the browser"),
     ),
-    ("mcp logout", Tui::Missing, Mcp::NotYet),
+    (
+        "mcp logout",
+        Tui::Button("mcp.sign_out"),
+        Mcp::UserOnly("the user signs in and out"),
+    ),
     (
         "marketplace add",
         Tui::Button("plugins.add_catalog"),
@@ -276,18 +278,6 @@ fn every_exception_says_why() {
             );
         }
     }
-}
-
-#[test]
-fn the_gaps_are_the_known_ones() {
-    // A new gap must be a decision, not an accident: closing one removes it
-    // here, adding one needs Lisa's yes.
-    let missing: Vec<&str> = COMMANDS
-        .iter()
-        .filter(|(_, tui, _)| matches!(tui, Tui::Missing))
-        .map(|(name, _, _)| *name)
-        .collect();
-    assert_eq!(missing, ["mcp logout"]);
 }
 
 #[test]
