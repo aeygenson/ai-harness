@@ -73,7 +73,7 @@ list_catalogs, list_plugins and read_retro show the rest of what the person sees
 init_project, connect_github, add_catalog, update_catalog, remove_catalog and remove_plugin \
 change settings as the same `harness` commands do: use them when the person asked for it. \
 eval_plan plans an eval of a finished step (does the role's text make its work better?), \
-eval_run runs it (only free check runs with mock: true for now) and eval_show shows its result.";
+eval_run runs its free check runs (mock: true; real runs only from the TUI or a terminal) and eval_show shows its result.";
 
 /// The MCP server for one project.
 #[derive(Debug, Clone)]

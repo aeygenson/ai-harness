@@ -230,3 +230,20 @@ fn probes_give_all_points_or_none_and_name_a_failed_hard_probe() {
         (0.0, true)
     );
 }
+
+#[test]
+fn reading_a_skill_file_the_condition_lacks_makes_the_run_not_count() {
+    let log = "{\"tool\":\"Read\",\"path\":\".harness/skills/tester.md\"}\n\
+               cat .harness/skills/common.md\nok";
+
+    let (opened, why_a) = skill_reads(log, Role::Tester, Condition::A);
+    let (_, why_b) = skill_reads(log, Role::Tester, Condition::B);
+    let (_, why_c) = skill_reads("read .harness/skills/tester.md", Role::Tester, Condition::C);
+    let (_, why_b_own) = skill_reads("read .harness/skills/tester.md", Role::Tester, Condition::B);
+
+    assert_eq!(opened.len(), 2);
+    assert_eq!(why_a, None);
+    assert!(why_b.unwrap().contains("common.md"));
+    assert!(why_c.is_some());
+    assert_eq!(why_b_own, None);
+}

@@ -21,6 +21,9 @@ use crate::task::handoff::Role;
 const RUNS_DIR: &str = "runs";
 const REPORT_FILE: &str = "report.md";
 
+/// The longest log line kept in `opened.txt`; a JSON event line can be long.
+const MAX_LOG_LINE: usize = 300;
+
 /// What the judge's part of a score says when no judge ran.
 pub const NO_JUDGE: &str = "judge not run (mock)";
 
@@ -59,6 +62,11 @@ pub struct RunFiles {
     pub diff: String,
     /// What the probe tests printed.
     pub probes: String,
+    /// The lines of the agent's log that name a skill file (see [`skill_reads`]).
+    pub opened: String,
+    /// The step's `manifest.json`: agent, model, versions and the skills the
+    /// role had; empty when the role did not finish.
+    pub manifest: String,
 }
 
 /// Starts or continues the eval `id`.
@@ -108,6 +116,11 @@ impl Session {
         })
     }
 
+    /// How many runs are not done yet.
+    pub fn runs_left(&self) -> usize {
+        self.state.order.len().saturating_sub(self.state.runs.len())
+    }
+
     /// How many runs the eval has in all.
     pub fn total_runs(&self) -> usize {
         self.state.order.len()
@@ -133,6 +146,12 @@ impl Session {
         write(&run_dir.join("agent.log"), &files.agent_log)?;
         write(&run_dir.join("diff.patch"), &files.diff)?;
         write(&run_dir.join("probes.txt"), &files.probes)?;
+        if !files.manifest.is_empty() {
+            write(&run_dir.join("manifest.json"), &files.manifest)?;
+        }
+        if !files.opened.is_empty() {
+            write(&run_dir.join("opened.txt"), &files.opened)?;
+        }
         self.state.runs.push(record);
         self.state.state = Stage::Running;
         self.scores.scores.extend(score);
@@ -190,6 +209,31 @@ pub fn condition_skills(all: &Skills, role: Role, condition: Condition) -> Skill
         Condition::C => RoleSkills::default(),
     };
     Skills::none().with_role(role, chosen)
+}
+
+/// The lines of an agent's `log` that name a skill file under
+/// `.harness/skills/`, and why the run does not count when the condition
+/// did not give the role that file (an agent can read skill files from the
+/// disk itself). A heuristic: logs differ between agents, and a line that
+/// names a file may only mention it.
+pub fn skill_reads(log: &str, role: Role, condition: Condition) -> (Vec<String>, Option<String>) {
+    let marker = format!("{}/{}/", crate::git::HARNESS_DIR, crate::skills::SKILLS_DIR);
+    let own = format!("{marker}{}.md", role.as_str());
+    let lines: Vec<String> = log
+        .lines()
+        .filter(|line| line.contains(&marker))
+        .map(|line| crate::text::safe_line(line, MAX_LOG_LINE))
+        .collect();
+    let allowed = |line: &String| match condition {
+        Condition::A => true,
+        // B has the role's own skill; any other skill file is a leak.
+        Condition::B => line.matches(&marker).count() == line.matches(&own).count(),
+        Condition::C => false,
+    };
+    let why = lines.iter().find(|line| !allowed(line)).map(|line| {
+        format!("the agent read a skill file condition {condition} does not have: {line}")
+    });
+    (lines, why)
 }
 
 /// The probes' points of a run and whether a hard probe failed. All the

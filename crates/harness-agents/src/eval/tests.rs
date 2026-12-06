@@ -7,6 +7,8 @@ use harness_core::task::orchestrator::create_task_anyway;
 use harness_core::task::scenario::Workflow;
 use harness_core::task::DEFAULT_MAX_ROUNDS;
 
+use std::collections::BTreeMap;
+
 use super::*;
 
 /// A project with its own tester and common skills, and task-001 whose
@@ -97,7 +99,9 @@ async fn check_runs_score_the_probes_and_end_with_a_report() {
     // Assert
     assert_eq!(lines.len(), 4, "{lines:?}");
     assert!(
-        lines.iter().all(|line| line.ends_with(": done")),
+        lines
+            .iter()
+            .all(|line| line.ends_with(": done, 6.0 points")),
         "{lines:?}"
     );
     assert!(report.contains("State: done"), "{report}");
@@ -112,36 +116,80 @@ async fn check_runs_score_the_probes_and_end_with_a_report() {
     assert!(again.contains("is done"), "{again}");
 }
 
+/// The names of the skills a run's role had, from its manifest.
+fn skills_of(files: &RunFiles) -> Vec<String> {
+    let manifest: serde_json::Value = serde_json::from_str(&files.manifest).unwrap();
+    manifest["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|stamp| stamp["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
 #[tokio::test]
 async fn each_condition_gives_the_role_its_own_text() {
     let (dir, repo) = project().await;
     let id = plan(&repo, vec![Condition::A, Condition::B, Condition::C]);
     let session = session::begin(&repo, &id).unwrap();
-    let mut prompts = Vec::new();
+    let mut skills = Vec::new();
 
     for condition in [Condition::A, Condition::B, Condition::C] {
-        let agent = MockAgent::new().then(
-            Role::Tester,
-            MockStep::finish(Verdict::Approved, NextStep::To(Role::Security)),
-        );
         let next = NextRun {
             label: "R1".into(),
             condition,
         };
-        let (record, _, _) = one_run(&session, dir.path(), &next, &agent).await.unwrap();
+        let mock = Agents::Mock { judge: None };
+        let (record, _, files) = one_run(&session, dir.path(), &next, &mock).await.unwrap();
         assert_eq!(record.status, "done", "{record:?}");
-        prompts.push(agent.prompts().concat());
+        skills.push(skills_of(&files));
     }
 
-    let has = |prompt: &String| {
-        (
-            prompt.contains("TESTER-SKILL-TEXT"),
-            prompt.contains("COMMON-TEXT"),
-        )
+    assert_eq!(
+        skills[0],
+        ["common", "tester", "agent-claude"],
+        "A: everything"
+    );
+    assert_eq!(skills[1], ["tester"], "B: only the role's skill");
+    assert_eq!(skills[2], Vec::<String>::new(), "C: no skills");
+}
+
+#[tokio::test]
+async fn the_judge_scores_blind_and_a_bad_answer_makes_the_run_not_count() {
+    let (dir, repo) = project().await;
+    let id = plan(&repo, vec![Condition::A, Condition::C]);
+    let session = session::begin(&repo, &id).unwrap();
+    let next = session.next_run().unwrap();
+    let judge = |text: &str| Agents::Mock {
+        judge: Some(MockStep::WriteOutput(vec![(
+            "score.json".into(),
+            text.into(),
+        )])),
     };
-    assert_eq!(has(&prompts[0]), (true, true), "A: everything");
-    assert_eq!(has(&prompts[1]), (true, false), "B: only the role's skill");
-    assert_eq!(has(&prompts[2]), (false, false), "C: no skills");
+
+    let good = judge(r#"{"score": 3, "reason": "the tests are real"}"#);
+    let (record, score, _) = one_run(&session, dir.path(), &next, &good).await.unwrap();
+    assert!(record.valid, "{record:?}");
+    assert_eq!(
+        (score.judge, score.judge_reason.as_str()),
+        (3.0, "the tests are real")
+    );
+
+    let bad = judge(r#"{"score": 9, "reason": "too generous"}"#);
+    let (record, score, _) = one_run(&session, dir.path(), &next, &bad).await.unwrap();
+    assert!(!record.valid);
+    assert!(record.why.unwrap().contains("score from 0 to 4"));
+    assert_eq!(score.judge, 0.0);
+}
+
+#[tokio::test]
+async fn real_runs_need_a_probe_command_first() {
+    let (_dir, repo) = project().await;
+    let id = plan(&repo, vec![Condition::A, Condition::C]);
+
+    let error = run(&repo, &id, &Agents::Live, |_| {}).await.unwrap_err();
+
+    assert!(error.contains("fill in probe_command"), "{error}");
 }
 
 #[tokio::test]
@@ -163,13 +211,11 @@ async fn a_failing_probe_gives_no_points() {
     )
     .unwrap();
     let session = session::begin(&repo, &id).unwrap();
-    let agent = MockAgent::new().then(
-        Role::Tester,
-        MockStep::finish(Verdict::Approved, NextStep::To(Role::Security)),
-    );
     let next = session.next_run().unwrap();
 
-    let (_, score, files) = one_run(&session, dir.path(), &next, &agent).await.unwrap();
+    let (_, score, files) = one_run(&session, dir.path(), &next, &Agents::Mock { judge: None })
+        .await
+        .unwrap();
 
     assert_eq!(score.probes, 0.0);
     assert!(files.probes.contains("no-such-command"), "{}", files.probes);

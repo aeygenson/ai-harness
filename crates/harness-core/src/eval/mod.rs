@@ -15,6 +15,7 @@
 
 mod files;
 pub mod freeze;
+pub mod judge;
 pub mod plan;
 pub mod report;
 pub mod rule;
