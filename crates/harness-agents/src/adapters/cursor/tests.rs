@@ -1,3 +1,5 @@
+//! Tests of the Cursor adapter: the command, its settings folder and reading its output.
+
 use super::*;
 use harness_core::mcp::McpServer;
 use harness_core::task::agent::RunEnd;
