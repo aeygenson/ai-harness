@@ -259,3 +259,29 @@ fn reading_a_skill_file_the_condition_lacks_makes_the_run_not_count() {
     assert!(why_c.is_some());
     assert_eq!(why_b_own, None);
 }
+
+#[test]
+fn a_plugin_added_after_the_step_is_in_the_copy() {
+    // Arrange: after the step, the project gains a plugin folder (with a
+    // hidden one inside) and harness.toml names it.
+    let (dir, repo, id) = project();
+    let plugin = dir.path().join(".harness/plugins/probe/.claude-plugin");
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(plugin.join("plugin.json"), "{\"name\": \"probe\"}").unwrap();
+    let config = dir.path().join(".harness").join(CONFIG_FILE);
+    let mut text = fs::read_to_string(&config).unwrap();
+    text.push_str("\n[plugins.probe]\nagent = \"claude\"\n");
+    fs::write(&config, text).unwrap();
+    repo.commit_all("probe plugin").unwrap();
+    let session = begin(&repo, &id).unwrap();
+    let into = tempfile::tempdir().unwrap();
+
+    // Act
+    freeze::copy(&session.frozen, dir.path(), into.path()).unwrap();
+
+    // Assert
+    let copied = into
+        .path()
+        .join(".harness/plugins/probe/.claude-plugin/plugin.json");
+    assert!(copied.is_file());
+}
