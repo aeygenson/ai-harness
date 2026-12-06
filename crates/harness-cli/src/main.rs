@@ -34,6 +34,8 @@ mod doctor;
 mod drill;
 mod info;
 mod login;
+#[cfg(test)]
+mod parity;
 mod retro;
 mod secrets;
 mod tasks;

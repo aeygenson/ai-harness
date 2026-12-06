@@ -267,3 +267,14 @@ fn wait_for_change_returns_when_the_state_changes() {
     assert_eq!(answer["changed"], true);
     assert_eq!(answer["max_rounds"], 10);
 }
+
+#[test]
+fn tool_names_are_the_tools_of_tools_list() {
+    let names = tool_names();
+
+    assert!(names.contains(&"list_tasks".to_string()), "{names:?}");
+    assert!(names.contains(&"create_task".to_string()), "{names:?}");
+    assert!(!names.contains(&"no_such_tool".to_string()));
+    let listed = tools::definitions();
+    assert_eq!(names.len(), listed.as_array().unwrap().len());
+}
