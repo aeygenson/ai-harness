@@ -86,7 +86,8 @@ fn wait_on(input: &impl std::os::fd::AsFd, timeout: Duration) -> io::Result<Inpu
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use std::io::Write;
 

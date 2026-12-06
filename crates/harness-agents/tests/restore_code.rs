@@ -1,5 +1,8 @@
 //! The user's decision that first restores the code to an earlier step, with
 //! the mock agent: a new commit, the history kept, the next role told.
+// Integration tests are always built with `cfg(test)`. Saying it here lets
+// clippy accept `.unwrap()` in the helper functions too (clippy.toml).
+#![cfg(test)]
 
 use std::fs;
 use std::process::Command;

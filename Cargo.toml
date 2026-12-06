@@ -5,6 +5,9 @@ members = ["crates/harness-fake", "crates/harness-platform", "crates/harness-cor
 # Shared by every crate (each says `license.workspace = true`): the LICENSE file.
 [workspace.package]
 license = "MIT"
+# The crates are never published to crates.io; deny.toml relies on this to
+# accept the path dependencies between them.
+publish = false
 
 # Lints shared by every crate (each crate's Cargo.toml says `[lints] workspace = true`).
 [workspace.lints.rust]
@@ -18,6 +21,8 @@ redundant_lifetimes = "warn"
 trivial_numeric_casts = "warn"
 unsafe_op_in_unsafe_fn = "warn"
 unused_lifetimes = "warn"
+# AGENTS.md: no `unsafe` code at all; `forbid` cannot be overridden further down.
+unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 # The stricter `pedantic` group (M-STATIC-VERIFICATION). `priority = -1` lets the single
@@ -32,6 +37,15 @@ missing_errors_doc = "allow"
 # Lints from the `restriction` group recommended by M-STATIC-VERIFICATION: each one
 # forbids a construct that hides a mistake or makes code harder to read.
 allow_attributes_without_reason = "warn"
+# AGENTS.md rules that a lint can check, so they need no text.
+# `#[expect(...)]` instead of `#[allow(...)]`: the build says when an override is no longer needed.
+allow_attributes = "warn"
+# No `.unwrap()` outside tests (clippy.toml allows it in tests); use `?` or `.expect("...")`.
+unwrap_used = "warn"
+# No debugging or unfinished code left in a commit.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
 as_pointer_underscore = "warn"
 assertions_on_result_states = "warn"
 clone_on_ref_ptr = "warn"

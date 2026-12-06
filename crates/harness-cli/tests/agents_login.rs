@@ -2,6 +2,9 @@
 //! on (Linux, macOS, Windows): `harness agents` finds it, and the hidden
 //! `harness login claude` that the Agents tab's «Sign in» runs saves the
 //! token in the harness's own folder.
+// Integration tests are always built with `cfg(test)`. Saying it here lets
+// clippy accept `.unwrap()` in the helper functions too (clippy.toml).
+#![cfg(test)]
 
 use std::fs;
 use std::io::Write;

@@ -79,7 +79,8 @@ impl StopSignals {
 }
 
 // Sending a signal to the test program itself works only on Linux and macOS.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use std::process::Command;
     use std::time::Duration;

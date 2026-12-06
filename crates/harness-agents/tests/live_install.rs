@@ -2,6 +2,9 @@
 //! the maker's command, find it, update it, remove it, and see it gone. It
 //! downloads, so it is ignored by default; CI runs it on Linux, macOS and
 //! Windows with `cargo test -p harness-agents --test live_install -- --ignored`.
+// Integration tests are always built with `cfg(test)`. Saying it here lets
+// clippy accept `.unwrap()` in the helper functions too (clippy.toml).
+#![cfg(test)]
 
 use harness_agents::install::catalog::{self, Action, Status};
 

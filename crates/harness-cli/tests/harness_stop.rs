@@ -2,6 +2,9 @@
 //! while it runs, a second `harness` in the same project is refused, and
 //! `harness stop` from another terminal stops the run like the TUI's button.
 //! The same through the MCP server: an agent creates, starts and stops a task.
+// Integration tests are always built with `cfg(test)`. Saying it here lets
+// clippy accept `.unwrap()` in the helper functions too (clippy.toml).
+#![cfg(test)]
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};

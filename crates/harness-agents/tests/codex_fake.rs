@@ -1,4 +1,7 @@
 //! Runs the Codex adapter against a fake `codex` (`harness-fake`).
+// Integration tests are always built with `cfg(test)`. Saying it here lets
+// clippy accept `.unwrap()` in the helper functions too (clippy.toml).
+#![cfg(test)]
 
 use std::fs;
 use std::path::{Path, PathBuf};

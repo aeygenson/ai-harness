@@ -1,0 +1,4 @@
+# Settings for the clippy lints turned on in `[workspace.lints]` (root Cargo.toml).
+
+# `.unwrap()` is fine in tests (AGENTS.md); the `unwrap_used` lint checks the rest.
+allow-unwrap-in-tests = true
