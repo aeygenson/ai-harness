@@ -165,6 +165,8 @@ enum Purpose {
     ShowEval,
     /// An eval's report, only to read.
     EvalReport,
+    /// Run the check runs of the eval typed in the form.
+    RunEval,
     /// Run this maker's command to install or update the agent named.
     RunAgentCommand {
         name: &'static str,

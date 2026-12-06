@@ -11,6 +11,7 @@ mod local_config;
 mod push;
 mod remote;
 mod restore;
+mod snapshot;
 mod working_tree;
 mod worktree;
 

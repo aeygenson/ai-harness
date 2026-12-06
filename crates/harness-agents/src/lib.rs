@@ -13,6 +13,7 @@ pub mod adapters;
 pub mod agent_home;
 pub mod build;
 pub mod drill;
+pub mod eval;
 pub mod github;
 pub mod install;
 pub mod launcher;

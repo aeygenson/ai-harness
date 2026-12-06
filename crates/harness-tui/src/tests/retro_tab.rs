@@ -353,4 +353,17 @@ fn an_eval_is_planned_and_its_report_shown_as_with_the_command_line() {
     key(&mut app, KeyCode::Enter);
     let text = screen(&mut app);
     assert!(text.contains("No runs yet (6 planned)"), "{text}");
+    key(&mut app, KeyCode::Enter);
+
+    // As `harness eval run eval-001 --mock`: the step's handoff here is not
+    // a real one, so the runs stop and say why.
+    click(&mut app, " Run eval (check) ");
+    assert_eq!(app.form.as_ref().unwrap().1.value(0), "eval-001");
+    key(&mut app, KeyCode::Enter);
+    wait_retro(&mut app);
+    let (message, problem) = shown(&app);
+    assert!(
+        problem && message.contains("Eval eval-001 stopped") && message.contains("handoff.json"),
+        "{message}"
+    );
 }

@@ -174,6 +174,16 @@ impl Plan {
                 self.agent.as_str()
             ));
         }
+        let probes = std::path::Path::new(&self.probes);
+        let inside = probes
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+        if self.probes.is_empty() || !inside {
+            return Err(format!(
+                "probes {:?} must be a folder next to plan.toml, like \"probes/\"",
+                self.probes
+            ));
+        }
         if !(0.0..=10.0).contains(&self.rule.min_gain) || self.rule.probe_weight > 10 {
             return Err("rule: min_gain 0 to 10, probe_weight 0 to 10".into());
         }

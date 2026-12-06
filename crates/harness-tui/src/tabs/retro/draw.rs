@@ -181,6 +181,11 @@ impl RetroTab {
                     self.config.is_some(),
                 ),
                 (
+                    tr.t("retro.eval_run"),
+                    ButtonId::Retro(RetroButton::EvalRun),
+                    self.generating.is_none(),
+                ),
+                (
                     tr.t("retro.eval_results"),
                     ButtonId::Retro(RetroButton::EvalResults),
                     true,
@@ -195,7 +200,13 @@ impl RetroTab {
         let dim = theme::dim();
         let bold = theme::bold();
         if self.generating.is_some() || (self.list.is_empty() && !self.log.is_empty()) {
-            let mut lines = vec![Line::styled(tr.t("retro.generating").to_string(), dim)];
+            let running_eval = self.generating.as_ref().is_some_and(|g| g.eval.is_some());
+            let heading = if running_eval {
+                "retro.eval_running"
+            } else {
+                "retro.generating"
+            };
+            let mut lines = vec![Line::styled(tr.t(heading).to_string(), dim)];
             lines.extend(self.log.iter().map(|l| Line::from(l.clone())));
             return (format!(" {} ", tr.t("retro.agent")), lines);
         }

@@ -13,9 +13,12 @@
 //!
 //! Design: `docs/design.md`, section «harness eval».
 
+mod files;
+pub mod freeze;
 pub mod plan;
 pub mod report;
 pub mod rule;
+pub mod session;
 pub mod state;
 
 use std::fs;
@@ -25,6 +28,7 @@ use crate::config::{AgentKind, Config};
 use crate::git::{GitError, Repo, HARNESS_DIR};
 use crate::task::branch::{self, BranchError};
 use crate::task::handoff::Role;
+use files::{broken, io_error, read, to_json, write};
 use plan::{Condition, Plan};
 use rule::Scores;
 use state::{EvalState, Stage};
@@ -77,9 +81,18 @@ pub enum EvalError {
     /// The task folders could not be listed.
     #[error(transparent)]
     Branch(#[from] BranchError),
-    /// Git could not commit the eval.
+    /// Git could not commit the eval or copy the project.
     #[error(transparent)]
     Git(#[from] GitError),
+    /// `plan.toml` was changed after the first run.
+    #[error(
+        "plan.toml of {0} changed after its first run, so the runs would not match \
+         the plan; put it back or plan a new eval"
+    )]
+    PlanChanged(String),
+    /// Every run of the eval is done.
+    #[error("{0} is done; plan a new eval to run it again")]
+    AlreadyDone(String),
 }
 
 /// What the user asks for when planning an eval.
@@ -114,7 +127,7 @@ pub struct EvalInfo {
 /// The task or step is not there, a value is out of range, or the files
 /// cannot be written or committed.
 pub fn create(repo: &Repo, request: &PlanRequest) -> Result<String, EvalError> {
-    let role = finished_step(repo, &request.task, &request.step)?;
+    let (role, _) = finished_step(repo, &request.task, &request.step)?;
     let config = Config::load(&repo.root().join(HARNESS_DIR))?;
     let agent = config.role(role)?.agent;
     let mut plan = Plan::new(&request.task, &request.step, agent, judge_for(agent));
@@ -193,8 +206,9 @@ fn eval_dir(repo: &Repo, id: &str) -> Result<PathBuf, EvalError> {
     Ok(dir)
 }
 
-/// The role of `step` in `task`, when that step finished (has `handoff.json`).
-fn finished_step(repo: &Repo, task: &str, step: &str) -> Result<Role, EvalError> {
+/// The role of `step` in `task` and the working folder that holds the task,
+/// when that step finished (has `handoff.json`).
+fn finished_step(repo: &Repo, task: &str, step: &str) -> Result<(Role, PathBuf), EvalError> {
     let place = branch::task_places(repo)?
         .into_iter()
         .find(|place| place.id == task)
@@ -208,7 +222,7 @@ fn finished_step(repo: &Repo, task: &str, step: &str) -> Result<Role, EvalError>
     if !handoff.is_file() {
         return Err(no_step());
     }
-    Ok(role)
+    Ok((role, place.root))
 }
 
 /// The AI role of a step named like `round-02/03-tester`; `None` for any
@@ -268,32 +282,6 @@ fn next_number(evals: &Path) -> u32 {
         .max()
         .unwrap_or(0);
     highest + 1
-}
-
-fn to_json<T: serde::Serialize>(value: &T) -> Result<String, EvalError> {
-    serde_json::to_string_pretty(value).map_err(|e| EvalError::BadPlan(e.to_string()))
-}
-
-fn read(path: &Path) -> Result<String, EvalError> {
-    fs::read_to_string(path).map_err(|source| io_error(path, source))
-}
-
-fn write(path: &Path, text: &str) -> Result<(), EvalError> {
-    fs::write(path, text).map_err(|source| io_error(path, source))
-}
-
-fn io_error(path: &Path, source: std::io::Error) -> EvalError {
-    EvalError::Io {
-        path: path.to_path_buf(),
-        source,
-    }
-}
-
-fn broken(path: &Path, why: String) -> EvalError {
-    EvalError::Broken {
-        path: path.to_path_buf(),
-        why,
-    }
 }
 
 #[cfg(test)]
