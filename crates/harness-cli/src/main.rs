@@ -118,7 +118,7 @@ async fn main() -> Result<()> {
             Some(RetroCommand::Apply { number, ids }) => retro_apply(project, &number, &ids),
             None => until_stopped(retro(project, args.task_id.as_deref(), args.suggest)).await,
         },
-        Command::Eval { command } => eval::eval(project, command),
+        Command::Eval { command } => eval::eval(project, command).await,
         Command::Allow {
             role,
             command,

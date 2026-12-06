@@ -40,6 +40,7 @@ impl RetroTab {
         self.generating = Some(Generating {
             log: log_rx,
             done: done_rx,
+            eval: None,
             _background: background,
         });
     }
@@ -59,7 +60,15 @@ impl RetroTab {
                 Err(tr.t("errors.retro_stopped").to_string())
             }
         };
-        self.generating = None;
+        let eval = self.generating.take().and_then(|g| g.eval);
+        if let Some(id) = eval {
+            return Some(match result {
+                Ok(_) => Message::info(tr.f("retro.eval_ran", &[("id", &id)])),
+                Err(error) => {
+                    Message::error(tr.f("retro.eval_failed", &[("id", &id), ("error", &error)]))
+                }
+            });
+        }
         self.reload();
         // The newest one is shown, whether the agent managed or not.
         if let Some(newest) = self.list.first().map(|r| r.number.clone()) {

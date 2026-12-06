@@ -348,9 +348,10 @@ mod tests {
                 "update_catalog",
                 "remove_catalog",
                 "eval_plan",
+                "eval_run",
                 "remove_plugin"
             ]
         );
-        assert_eq!(tools.as_array().unwrap().len(), 30);
+        assert_eq!(tools.as_array().unwrap().len(), 31);
     }
 }

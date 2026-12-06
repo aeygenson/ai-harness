@@ -81,7 +81,8 @@ impl App {
             Purpose::GenerateRetro
             | Purpose::PlanEval
             | Purpose::ShowEval
-            | Purpose::EvalReport => self.submit_retro(&purpose, &form),
+            | Purpose::EvalReport
+            | Purpose::RunEval => self.submit_retro(&purpose, &form),
             Purpose::RunAgentCommand {
                 name,
                 action,

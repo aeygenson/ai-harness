@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 
 use super::plan::Plan;
 use super::rule::{self, Comparison, Outcome, Scores};
+use super::session::NO_JUDGE;
 use super::state::EvalState;
 
 /// The report of the eval `id`. `plan_unchanged` is false when `plan.toml`
@@ -44,6 +45,15 @@ pub fn markdown(
         return text;
     }
     text.push_str(&runs_table(state, scores));
+    let mock = scores.is_some_and(|s| {
+        !s.scores.is_empty() && s.scores.iter().all(|score| score.judge_reason == NO_JUDGE)
+    });
+    if mock {
+        text.push_str(
+            "\nCheck runs (--mock): a pretend agent repeated the step's verdict and no \
+             judge ran, so only the probes scored. This checks the eval, not the text.\n",
+        );
+    }
     text.push_str("\n## Result\n\n");
     let empty = Vec::new();
     let found = rule::compare(

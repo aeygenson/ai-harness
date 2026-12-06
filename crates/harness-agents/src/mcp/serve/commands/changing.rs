@@ -64,6 +64,15 @@ pub(super) fn definitions() -> Vec<Value> {
             &["task", "step"],
         ),
         action(
+            "eval_run",
+            "Runs an eval's runs that are not done yet, like `harness eval run <id> --mock`, then saves the scores and report.md and commits them. Only check runs exist yet (mock must be true): a pretend agent repeats the step's verdict, the probes run, no judge; free. A call stops after 2 minutes; call it again to go on with the next runs. Read the result with eval_show.",
+            &json!({
+                "eval_id": { "type": "string", "description": "The eval, for example eval-001." },
+                "mock": { "type": "boolean", "description": "Must be true: runs with real agents are not ready yet." },
+            }),
+            &["eval_id", "mock"],
+        ),
+        action(
             "remove_plugin",
             "Removes a plugin from the project and from every role, like `harness plugin remove`.",
             &json!({
@@ -84,6 +93,7 @@ pub(super) fn words(name: &str, arguments: &Value) -> Option<Result<Vec<String>,
         "remove_catalog" => name_words(arguments, &["marketplace", "remove"]),
         "remove_plugin" => name_words(arguments, &["plugin", "remove"]),
         "eval_plan" => eval_plan_words(arguments),
+        "eval_run" => eval_run_words(arguments),
         _ => return None,
     };
     Some(words)
@@ -94,7 +104,7 @@ pub(super) fn words(name: &str, arguments: &Value) -> Option<Result<Vec<String>,
 pub(super) fn commits_to_project(name: &str) -> bool {
     matches!(
         name,
-        "init_project" | "connect_github" | "remove_plugin" | "eval_plan"
+        "init_project" | "connect_github" | "remove_plugin" | "eval_plan" | "eval_run"
     )
 }
 
@@ -123,6 +133,17 @@ fn eval_plan_words(arguments: &Value) -> Result<Vec<String>, CallError> {
         words.extend(["--replicates".into(), replicates.to_string()]);
     }
     Ok(words)
+}
+
+/// `eval run <id> --mock`; runs with real agents are refused for now.
+fn eval_run_words(arguments: &Value) -> Result<Vec<String>, CallError> {
+    let id = plain_value("eval_id", text_argument(arguments, "eval_id")?)?;
+    if !bool_argument(arguments, "mock")? {
+        return Err(CallError::BadArguments(
+            "mock must be true: runs with real agents are not ready yet".into(),
+        ));
+    }
+    Ok(vec!["eval".into(), "run".into(), id, "--mock".into()])
 }
 
 /// `marketplace add <source>`, with `--name` when given.
@@ -236,6 +257,11 @@ mod tests {
                     "5",
                 ],
             ),
+            (
+                "eval_run",
+                json!({"eval_id": "eval-001", "mock": true}),
+                vec!["eval", "run", "eval-001", "--mock"],
+            ),
         ];
         for (name, arguments, expected) in cases {
             assert_eq!(
@@ -264,6 +290,9 @@ mod tests {
                 "eval_plan",
                 json!({"task": "task-1", "step": "s", "replicates": -1}),
             ),
+            ("eval_run", json!({"eval_id": "eval-001"})),
+            ("eval_run", json!({"eval_id": "eval-001", "mock": false})),
+            ("eval_run", json!({"eval_id": "-h", "mock": true})),
         ] {
             let answer = words_of(name, &arguments);
             assert!(
@@ -287,6 +316,7 @@ mod tests {
                 "init_project",
                 "connect_github",
                 "eval_plan",
+                "eval_run",
                 "remove_plugin"
             ]
         );

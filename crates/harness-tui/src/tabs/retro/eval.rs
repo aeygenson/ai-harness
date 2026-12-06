@@ -1,11 +1,15 @@
-//! The Retro tab's «Check skills» and «Eval results»: plan an eval of a
-//! finished step and read its report, as `harness eval plan` and
-//! `harness eval show` do.
+//! The Retro tab's «Check skills», «Run eval» and «Eval results»: plan an
+//! eval of a finished step, run its check runs and read its report, as
+//! `harness eval plan`, `harness eval run --mock` and `harness eval show` do.
+
+use std::sync::mpsc::channel;
 
 use harness_core::eval::plan::Condition;
 use harness_core::eval::{self, EvalInfo, PlanRequest};
 use harness_core::git::Repo;
 
+use super::tab::{Generating, RetroTab};
+use crate::tabs::tasks::runner::{run_until_stopped, Background};
 use crate::tabs::tasks::TasksTab;
 use crate::ui::message::Message;
 use crate::ui::Form;
@@ -43,6 +47,10 @@ impl App {
             }
             Purpose::PlanEval => self.plan_eval(form),
             Purpose::ShowEval => self.show_eval(form.value(0)),
+            Purpose::RunEval => {
+                self.run_eval(form.value(0));
+                Ok(())
+            }
             // The report is only read; OK closes it.
             _ => Ok(()),
         }
@@ -111,6 +119,42 @@ impl App {
         Ok(())
     }
 
+    /// «Run eval»: a form that lists the evals waiting for runs, with the
+    /// newest filled in.
+    pub(super) fn ask_run_eval(&mut self, evals: &[EvalInfo]) {
+        let tr = &self.tr;
+        let list: Vec<String> = evals
+            .iter()
+            .map(|info| format!("{}  {}  {}", info.id, info.stage.as_str(), info.what))
+            .collect();
+        let newest = evals.last().map_or("", |info| info.id.as_str());
+        self.form = Some((
+            Purpose::RunEval,
+            Form::new(
+                tr.t("retro.run_eval_title"),
+                &tr.f("retro.run_eval_text", &[("list", &list.join("\n"))]),
+                tr.t("retro.run_eval_ok"),
+            )
+            .field(tr.t("retro.eval_id"), newest),
+        ));
+    }
+
+    /// OK in «Run eval»: the check runs start in the background, unless roles
+    /// are working (the eval commits in the project, as they do).
+    fn run_eval(&mut self, id: &str) {
+        if self.tasks.as_ref().is_some_and(TasksTab::is_running) {
+            self.message = Some(Message::error(self.tr.t("retro.tasks_running")));
+            return;
+        }
+        if let Some(retro) = &mut self.retro {
+            if retro.is_generating() {
+                return;
+            }
+            retro.run_eval(id.trim());
+            self.message = Some(Message::info(self.tr.t("retro.eval_started")));
+        }
+    }
+
     /// The open project as a git repository.
     fn project_repo(&self) -> Result<Repo, String> {
         let root = self
@@ -118,5 +162,34 @@ impl App {
             .as_ref()
             .ok_or_else(|| self.tr.t("retro.allow_no_project").to_string())?;
         Repo::open(root).map_err(|e| e.to_string())
+    }
+}
+
+impl RetroTab {
+    /// Starts the check runs of the eval `id` in the background; each run's
+    /// line goes to the live log, and `tick` reports the end.
+    pub(super) fn run_eval(&mut self, id: &str) {
+        let (log, log_rx) = channel();
+        let (done, done_rx) = channel();
+        let (root, id_for_runs) = (self.root.clone(), id.to_string());
+        let background = Background::start(move |stop| {
+            let runs = async {
+                let repo = Repo::open(&root).map_err(|e| e.to_string())?;
+                harness_agents::eval::run_mock(&repo, &id_for_runs, |line| {
+                    let _ = log.send(line.to_string());
+                })
+                .await
+            };
+            let result = run_until_stopped(runs, stop).and_then(|result| result);
+            let _ = done.send(result);
+        });
+        self.log.clear();
+        self.scroll = 0;
+        self.generating = Some(Generating {
+            log: log_rx,
+            done: done_rx,
+            eval: Some(id.to_string()),
+            _background: background,
+        });
     }
 }

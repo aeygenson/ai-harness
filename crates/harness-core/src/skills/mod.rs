@@ -197,6 +197,14 @@ impl Skills {
     pub fn for_role(&self, role: Role) -> RoleSkills {
         self.roles.get(&role).cloned().unwrap_or_default()
     }
+
+    /// These skills with `role`'s replaced by `skills` (`harness eval` runs
+    /// a role with less text than `harness.toml` gives it).
+    #[must_use]
+    pub fn with_role(mut self, role: Role, skills: RoleSkills) -> Self {
+        self.roles.insert(role, skills);
+        self
+    }
 }
 
 /// Only simple names, so a name can never point outside the skills folder.

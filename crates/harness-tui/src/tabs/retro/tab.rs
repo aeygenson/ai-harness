@@ -34,6 +34,7 @@ use ratatui::crossterm::event::KeyCode;
 use harness_agents::build::BuildError;
 use harness_agents::AnyAgent;
 use harness_core::config::Config;
+use harness_core::eval::state::Stage;
 use harness_core::eval::{self, EvalInfo};
 use harness_core::git::{Repo, HARNESS_DIR};
 use harness_core::retro::ops::{self, RetroInfo};
@@ -65,6 +66,8 @@ pub enum RetroButton {
     Eval,
     /// Show the result of an eval.
     EvalResults,
+    /// Run an eval's check runs (pretend agent, no judge).
+    EvalRun,
 }
 
 /// What the tab asks the App to do.
@@ -84,6 +87,8 @@ pub enum Action {
     PlanEval,
     /// Ask which of these evals to show.
     ShowEval(Vec<EvalInfo>),
+    /// Ask which of these evals waiting for runs to run.
+    RunEval(Vec<EvalInfo>),
     /// Something cannot be done now; the key of the message why.
     Say(&'static str),
 }
@@ -100,6 +105,8 @@ pub enum Focus {
 pub(super) struct Generating {
     pub(super) log: Receiver<String>,
     pub(super) done: Receiver<Result<String, String>>,
+    /// The eval whose runs these are; `None` for a retrospective.
+    pub(super) eval: Option<String>,
     /// Kept to stop the agent when this is dropped.
     pub(super) _background: Background,
 }
@@ -280,6 +287,7 @@ impl RetroTab {
             KeyCode::Char('d') => return self.press(RetroButton::Disallow),
             KeyCode::Char('v') => return self.press(RetroButton::Eval),
             KeyCode::Char('w') => return self.press(RetroButton::EvalResults),
+            KeyCode::Char('u') => return self.press(RetroButton::EvalRun),
             _ => {}
         }
         Action::None
@@ -288,7 +296,10 @@ impl RetroTab {
     /// A button of the tab.
     pub fn press(&mut self, id: RetroButton) -> Action {
         match id {
-            RetroButton::Generate if self.generating.is_some() => Action::None,
+            // One background job at a time: a retrospective or an eval's runs.
+            RetroButton::Generate | RetroButton::EvalRun if self.generating.is_some() => {
+                Action::None
+            }
             RetroButton::Generate => Action::Generate,
             RetroButton::Open => match self.current() {
                 Some(retro) if retro.retro.is_some() => {
@@ -318,6 +329,15 @@ impl RetroTab {
                 match evals {
                     Ok(evals) if !evals.is_empty() => Action::ShowEval(evals),
                     _ => Action::Say("retro.no_evals"),
+                }
+            }
+            RetroButton::EvalRun => {
+                let mut evals = Repo::open(&self.root).map_or_default(|repo| eval::list(&repo));
+                evals.retain(|info| info.stage != Stage::Done);
+                if evals.is_empty() {
+                    Action::Say("retro.no_open_evals")
+                } else {
+                    Action::RunEval(evals)
                 }
             }
         }

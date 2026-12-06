@@ -153,6 +153,11 @@ const COMMANDS: &[(&str, Tui, Mcp)] = &[
         Mcp::Tool("eval_plan"),
     ),
     (
+        "eval run",
+        Tui::Button("retro.eval_run"),
+        Mcp::Tool("eval_run"),
+    ),
+    (
         "eval show",
         Tui::Button("retro.eval_results"),
         Mcp::Tool("eval_show"),
