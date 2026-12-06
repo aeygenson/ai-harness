@@ -154,6 +154,19 @@ pub fn run(root: &Path) -> io::Result<()> {
     Server::new(root).serve(stdin.lock(), io::stdout())
 }
 
+/// The names of the server's tools, as `tools/list` gives them. The
+/// `harness` program's tests use it to check that a command's MCP tool exists.
+pub fn tool_names() -> Vec<String> {
+    let definitions = tools::definitions();
+    definitions
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| tool["name"].as_str())
+        .map(str::to_string)
+        .collect()
+}
+
 /// The answer to `initialize`: the version, the server's name and what it offers.
 fn initialize(params: &Value) -> Value {
     let asked = params["protocolVersion"].as_str().unwrap_or_default();
