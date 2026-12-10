@@ -12,6 +12,7 @@ use harness_core::config::{Config, GitHubConfig};
 use harness_core::git::Repo;
 use harness_core::task::branch::task_branch;
 use harness_core::task::pull_request::{self, PullRequest};
+use harness_core::task::saved_runs;
 use harness_core::task::store::TaskStore;
 use harness_core::task::{Stage, TaskState};
 
@@ -112,6 +113,7 @@ pub fn publish_with(
         .map_err(|e| e.to_string())?;
     repo.commit_paths(&[state_file.as_path()], &commit_message(state))
         .map_err(|e| e.to_string())?;
+    saved_runs::save(repo, store.dir());
     push(repo, github, &branch)?;
     Ok(pull_request)
 }
@@ -147,6 +149,7 @@ fn finish_saved_pull_request(
     if state.pull_request.is_some() && files == [shown] {
         repo.commit_paths(&[state_file.as_path()], &commit_message(state))
             .map_err(|e| e.to_string())?;
+        saved_runs::save(repo, store.dir());
         return Ok(());
     }
     Err(format!(

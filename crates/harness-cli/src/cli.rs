@@ -121,7 +121,8 @@ pub(crate) enum Command {
         #[arg(long)]
         now: bool,
     },
-    /// Show where a task is and its history.
+    /// Show where a task is and its history, also for a task whose branch is not
+    /// checked out (read from its saved copy in .git/harness/runs).
     Status { task_id: String },
     /// Start your own agent (Claude Code, Codex or Cursor) in this terminal to
     /// find out why a task went wrong. It reads the task's files and logs and

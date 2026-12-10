@@ -7,6 +7,7 @@ use crate::git::Repo;
 use crate::task::handoff::{Handoff, NextStep, Role, Verdict};
 use crate::task::rethink::DEFAULT_RETHINK_NOTE;
 use crate::task::routes::ArchitectJob;
+use crate::task::saved_runs;
 use crate::task::store::{StoreError, TaskStore};
 use crate::task::{Stage, TaskState, WaitReason, DEFAULT_MAX_ROUNDS};
 
@@ -163,5 +164,6 @@ pub fn record_human_decision(
     let step_dir = store.record(state, &handoff, notes)?;
     // Commit only the task folder: code the user changed themselves is theirs to commit.
     repo.commit_paths(&[store.dir()], &commit_message(&handoff))?;
+    saved_runs::save(repo, store.dir());
     Ok(step_dir)
 }

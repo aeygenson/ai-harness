@@ -20,7 +20,7 @@ impl TasksTab {
         if self.is_running() {
             return None;
         }
-        let task = self.current()?;
+        let task = self.current().filter(|task| task.saved_copy.is_none())?;
         if !matches!(task.state.stage, Stage::WaitingForHuman(_)) {
             return None;
         }

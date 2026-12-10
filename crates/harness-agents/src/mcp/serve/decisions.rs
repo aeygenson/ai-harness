@@ -234,7 +234,9 @@ pub(super) fn open_seen(
     task: &str,
     seen: Seen<'_>,
 ) -> Result<(TaskStore, TaskState), String> {
-    let (store, state) = TaskStore::open(&repo.runs_dir(), task).map_err(|e| e.to_string())?;
+    let (store, state) = TaskStore::open(&repo.runs_dir(), task).map_err(|e| {
+        format!("{e}; if list_tasks shows {task} with saved_copy: true, its branch must be checked out first")
+    })?;
     let steps = store.steps().map_err(|e| e.to_string())?.len();
     let stage_now = stage_text(state.stage);
     if steps != seen.steps || stage_now != seen.stage {

@@ -4,14 +4,14 @@
 //! `text::safe` before it leaves (handoffs are already cleaned when they are read).
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use harness_core::config::{Config, CONFIG_FILE};
 use harness_core::git::Repo;
 use harness_core::retro::{stage_text, Scope, Stats, TaskHistory};
-use harness_core::task::branch;
+use harness_core::task::branch::{self, TaskPlace};
 use harness_core::task::store::{Step, TaskStore};
 use harness_core::task::TaskState;
 use harness_core::text::{safe, safe_line};
@@ -27,15 +27,19 @@ const TITLE_CHARS: usize = 120;
 /// An error message from the store is cut to this many characters.
 const ERROR_CHARS: usize = 300;
 
-/// The folder of the task folders that holds `task`: in the task's own
-/// folder (see `branch::task_places`) or in the project's `.harness/runs`.
-pub(super) fn task_runs(root: &Path, task: &str) -> Result<PathBuf, String> {
+/// Where `task` is read: in the task's own folder, the saved copies (see
+/// `branch::task_places`) or, when it is not found, the project's `.harness/runs`.
+pub(super) fn task_place(root: &Path, task: &str) -> Result<TaskPlace, String> {
     let repo = Repo::open(root).map_err(|e| e.to_string())?;
     let places = branch::task_places(&repo).map_err(|e| e.to_string())?;
     Ok(places
         .into_iter()
         .find(|place| place.id == task)
-        .map_or_else(|| repo.runs_dir(), |place| place.runs_dir()))
+        .unwrap_or_else(|| TaskPlace {
+            id: task.to_string(),
+            root: repo.root().to_path_buf(),
+            saved_copy: None,
+        }))
 }
 
 /// Every task of the project in `root` with its stage and round; a task that
@@ -45,10 +49,11 @@ pub(super) fn list_tasks(root: &Path) -> Result<Value, String> {
     let places = branch::task_places(&repo).map_err(|e| e.to_string())?;
     let tasks: Vec<Value> = places
         .iter()
-        .map(|place| (place.id.as_str(), place.runs_dir()))
-        .map(|(id, runs)| match TaskStore::open(&runs, id) {
+        .map(|place| (place, place.id.as_str(), place.runs_dir()))
+        .map(|(place, id, runs)| match TaskStore::open(&runs, id) {
             Ok((store, state)) => {
                 let mut row = state_json(&state);
+                row["saved_copy"] = json!(place.is_saved_copy());
                 let description = store.description().unwrap_or_default();
                 row["title"] = json!(safe_line(
                     description.lines().next().unwrap_or_default(),
@@ -62,10 +67,13 @@ pub(super) fn list_tasks(root: &Path) -> Result<Value, String> {
     Ok(json!(tasks))
 }
 
-/// One task in detail: its state, description, numbered steps and failed attempts.
-pub(super) fn task_status(runs: &Path, task: &str) -> Result<Value, String> {
-    let (store, state) = TaskStore::open(runs, task).map_err(|e| e.to_string())?;
+/// One task in detail: its state, description, numbered steps and failed
+/// attempts, and whether it is a saved copy (read only, see `saved_runs`).
+pub(super) fn task_status(place: &TaskPlace) -> Result<Value, String> {
+    let (store, state) =
+        TaskStore::open(&place.runs_dir(), &place.id).map_err(|e| e.to_string())?;
     let mut status = state_json(&state);
+    status["saved_copy"] = json!(place.is_saved_copy());
     status["description"] = json!(safe(&store.description().unwrap_or_default()));
     let steps = store.steps().map_err(|e| e.to_string())?;
     // Steps are numbered from 1, the number `read_step` takes.

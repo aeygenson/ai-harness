@@ -136,6 +136,13 @@ impl TasksTab {
                     Span::raw(format!("{}  ", t.id)),
                     Span::styled(format!("{mark} {}", short_stage(t.state.stage, tr)), style),
                 ];
+                // Before the pull request: its link must stay the last span.
+                if t.saved_copy.is_some() {
+                    spans.push(Span::styled(
+                        tr.t("tasks.saved_mark").to_string(),
+                        theme::dim(),
+                    ));
+                }
                 if let Some(pull_request) = &t.state.pull_request {
                     spans.push(Span::raw("  "));
                     spans.push(Span::styled(

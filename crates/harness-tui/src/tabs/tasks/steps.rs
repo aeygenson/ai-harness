@@ -1,7 +1,7 @@
 //! The steps of a task as the tab shows them: list rows, the step's text and its files.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::Result;
 use ratatui::style::{Modifier, Style};
@@ -10,6 +10,7 @@ use ratatui::text::{Line, Span, Text};
 use harness_core::config::AgentKind;
 use harness_core::git::{Repo, HARNESS_DIR};
 use harness_core::retro::usage::{self, Usage};
+use harness_core::task::branch::TaskPlace;
 use harness_core::task::handoff::{AnswerTo, FileAction, NextStep, Role};
 use harness_core::task::routes::ArchitectJob;
 use harness_core::task::store::{Step, TaskStore};
@@ -207,13 +208,13 @@ pub(super) fn sized_list(files: &[(String, u64)]) -> String {
         .join(", ")
 }
 
-/// The task `id` saved in the working folder `root`.
-pub(super) fn load_task(root: &Path, id: &str) -> Result<TaskView> {
-    let runs = root.join(HARNESS_DIR).join("runs");
-    let (store, state) = TaskStore::open(&runs, id)?;
+/// The task at `place`: in a working folder or in the saved copies.
+pub(super) fn load_task(place: &TaskPlace) -> Result<TaskView> {
+    let (store, state) = TaskStore::open(&place.runs_dir(), &place.id)?;
     Ok(TaskView {
-        id: id.to_string(),
-        root: root.to_path_buf(),
+        id: place.id.clone(),
+        root: place.root.clone(),
+        saved_copy: place.saved_copy.as_ref().map(|saved| saved.join(&place.id)),
         state,
         description: store.description().unwrap_or_default(),
         steps: store.steps()?,

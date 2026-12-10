@@ -20,9 +20,13 @@ impl TasksTab {
     /// are always listed, so it is clear who can get a message; they are
     /// grey until the selected task waits for the user's answer.
     pub fn menu_items(&self) -> Vec<(Choice, bool)> {
+        let mut items = vec![(Choice::NewTask, true)];
+        // A saved copy cannot be changed: only a new task can be started.
+        if self.current().is_some_and(|t| t.saved_copy.is_some()) {
+            return items;
+        }
         let stage = self.current().map(|t| t.state.stage);
         let waiting = matches!(stage, Some(Stage::WaitingForHuman(_)));
-        let mut items = vec![(Choice::NewTask, true)];
         // The user stopped it: the stopped role (or the next one) may simply go on.
         if let Some(
             Stage::Working(role) | Stage::WaitingForHuman(WaitReason::StoppedByUser(role)),
@@ -89,7 +93,7 @@ impl TasksTab {
     /// approved work to (the developer after the design), the role that asked
     /// for help, the role the user stopped, a new task when it is done.
     fn default_choice(&self) -> Choice {
-        let Some(task) = self.current() else {
+        let Some(task) = self.current().filter(|t| t.saved_copy.is_none()) else {
             return Choice::NewTask;
         };
         match task.state.stage {

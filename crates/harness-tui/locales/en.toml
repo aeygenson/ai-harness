@@ -57,6 +57,8 @@ spent = "Spent: {usage}"
 tokens = "{count} tokens"
 file_opened = "Opened in Zed: {path}"
 file_missing = "{path} is not there any more"
+saved_mark = "  (saved copy)"
+saved_copy = "{task} is shown from its saved copy: its branch is not checked out. To change it, check out its branch. A new task can be written here."
 
 input_title = " Message "
 questions = "Questions: {role} notes.md — open (n)"

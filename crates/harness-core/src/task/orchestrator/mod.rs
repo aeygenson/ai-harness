@@ -59,6 +59,7 @@ use crate::task::agent::{AgentRunner, RunEnd};
 use crate::task::agent_stubs;
 use crate::task::handoff::{Handoff, Role, Verdict};
 use crate::task::manifest::AgentFacts;
+use crate::task::saved_runs;
 use crate::task::stop_request::StopRequest;
 use crate::task::store::TaskStore;
 use crate::task::tripwire::Watched;
@@ -258,7 +259,7 @@ pub async fn run_watching<A: AgentRunner>(
                     // user's note for it is used up.
                     changes::remove_record(store)?;
                     role_note::remove(store)?;
-                    repo.commit_all(&commit_message(&handoff))?;
+                    commit_step(repo, store, &handoff)?;
                     accepted = true;
                     step_done = true;
                     break;
@@ -286,6 +287,14 @@ pub async fn run_watching<A: AgentRunner>(
     Ok(StopReason::StepLimitReached)
 }
 
+/// Commits the accepted step with everything the role changed, and saves
+/// the task's records outside the working folder too (see [`saved_runs`]).
+fn commit_step(repo: &Repo, store: &TaskStore, handoff: &Handoff) -> Result<(), GitError> {
+    repo.commit_all(&commit_message(handoff))?;
+    saved_runs::save(repo, store.dir());
+    Ok(())
+}
+
 /// Commits only the failure logs (nothing an agent wrote), so the next run
 /// starts with a clean project.
 pub(super) fn commit_failure_logs(
@@ -298,6 +307,8 @@ pub(super) fn commit_failure_logs(
     let message = format!("{} round {}: {} {what}", state.task_id, state.round, role);
     let paths: Vec<&Path> = logs.iter().map(PathBuf::as_path).collect();
     repo.commit_paths(&paths, &message)?;
+    // The logs are in the task's folder of `repo`, where the run keeps it.
+    saved_runs::save(repo, &repo.runs_dir().join(&state.task_id));
     Ok(())
 }
 

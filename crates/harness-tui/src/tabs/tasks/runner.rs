@@ -449,7 +449,8 @@ fn open_task(
             let place = branch::task_places(repo)
                 .map_err(|e| e.to_string())?
                 .into_iter()
-                .find(|place| place.id == task);
+                // A saved copy is never changed: merging records the merge.
+                .find(|place| place.id == task && !place.is_saved_copy());
             let runs = place.map_or(runs, |place| place.runs_dir());
             TaskStore::open(&runs, &task).map_err(|e| e.to_string())?
         }

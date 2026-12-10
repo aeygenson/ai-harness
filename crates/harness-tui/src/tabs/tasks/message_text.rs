@@ -112,9 +112,11 @@ impl TasksTab {
     pub(super) fn draw_input_text(&self, frame: &mut Frame, field: Rect, area: Rect, tr: &I18n) {
         let typing = self.focus == Focus::Input;
         if self.input.is_empty() && !typing {
-            let hint = match self.note_role() {
-                Some(role) => tr.f("tasks.input_hint_note", &[("role", &role)]),
-                None => tr.t("tasks.input_hint").to_string(),
+            let saved = self.current().filter(|t| t.saved_copy.is_some());
+            let hint = match (saved, self.note_role()) {
+                (Some(task), _) => tr.f("tasks.saved_copy", &[("task", &task.id)]),
+                (None, Some(role)) => tr.f("tasks.input_hint_note", &[("role", &role)]),
+                (None, None) => tr.t("tasks.input_hint").to_string(),
             };
             let hint = Line::styled(format!(" {hint}"), theme::dim());
             frame.render_widget(Paragraph::new(hint), field);

@@ -137,7 +137,10 @@ fn check_task_exists(repo: &Repo, task: &str) -> Result<(), String> {
     if ids.iter().any(|id| id == task) || on_branch {
         Ok(())
     } else {
-        Err(format!("there is no task {task}; see list_tasks"))
+        Err(format!(
+            "there is no task {task} on the branch checked out here; see list_tasks \
+             (a task with saved_copy: true needs its branch checked out)"
+        ))
     }
 }
 

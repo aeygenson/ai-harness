@@ -54,6 +54,10 @@ pub(super) struct TaskView {
     /// The working folder the task lives in: the project folder, or the
     /// task's own folder (see `branch::task_places`).
     pub(super) root: PathBuf,
+    /// The task's folder in the saved copies (`.git/harness/runs/<id>`) when
+    /// it is read from there: its branch is not checked out, so it can only
+    /// be looked at.
+    pub(super) saved_copy: Option<PathBuf>,
     pub(super) state: TaskState,
     pub(super) description: String,
     pub(super) steps: Vec<Step>,
@@ -216,7 +220,7 @@ impl TasksTab {
         match places {
             Ok(places) => {
                 for place in places {
-                    match load_task(&place.root, &place.id) {
+                    match load_task(&place) {
                         Ok(task) => self.all.push(task),
                         Err(error) => problems.push(format!("{}: {error}", place.id)),
                     }

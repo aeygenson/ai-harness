@@ -8,6 +8,7 @@
 //! when a task has a step whose time is not known yet.
 
 use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -80,15 +81,27 @@ impl TasksTab {
         }
         // Each working folder has its own history: the project folder, and
         // the own folder of each task on its branch.
-        let mut roots: Vec<&PathBuf> = self.all.iter().map(|task| &task.root).collect();
+        let in_git = |task: &&TaskView| task.saved_copy.is_none();
+        let mut roots: Vec<&PathBuf> = self.all.iter().filter(in_git).map(|t| &t.root).collect();
         roots.sort();
         roots.dedup();
         let mut times = HashMap::new();
         for root in roots {
             let added = Repo::open(root)
                 .map_or_default(|repo| repo.added_times(&format!("{HARNESS_DIR}/runs")));
-            let tasks: Vec<&TaskView> = self.all.iter().filter(|t| &t.root == root).collect();
+            let tasks: Vec<&TaskView> = self
+                .all
+                .iter()
+                .filter(|t| in_git(t) && &t.root == root)
+                .collect();
             times.extend(task_times(root, &tasks, &added));
+        }
+        // A saved copy's history is on another branch: its files carry the
+        // times instead (see `harness_core::task::saved_runs`).
+        for task in &self.all {
+            if let Some(folder) = &task.saved_copy {
+                times.insert(task.id.clone(), saved_times(folder, task));
+            }
         }
         self.times = times;
     }
@@ -149,6 +162,19 @@ fn task_times(
             (task.id.clone(), times)
         })
         .collect()
+}
+
+/// The times of the saved copy in `folder`: when its files were written.
+fn saved_times(folder: &Path, task: &TaskView) -> TaskTimes {
+    let written = |path: PathBuf| fs::metadata(path).and_then(|meta| meta.modified()).ok();
+    TaskTimes {
+        created: written(folder.join("task.md")),
+        steps: task
+            .steps
+            .iter()
+            .map(|step| written(step.dir.join("handoff.json")))
+            .collect(),
+    }
 }
 
 /// A duration in plain words: «45 s», «12 min» or «2 h 05 min».
@@ -253,6 +279,7 @@ mod tests {
         TaskView {
             id: id.into(),
             root: PathBuf::from("/project"),
+            saved_copy: None,
             state: TaskState::new(id, Workflow::Task, 5),
             description: String::new(),
             steps: Vec::new(),
