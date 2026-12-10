@@ -9,12 +9,14 @@
 //! stays in the history, so the task list and the next task id still see them
 //! while their pull requests wait to be merged.
 
+use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::config::Config;
 use crate::git::{GitError, Repo, HARNESS_DIR};
 use crate::task::folders::same_folder;
+use crate::task::saved_runs;
 use crate::task::store::{following_task_id, task_ids, StoreError};
 
 /// Every task branch starts with this, so the harness's branches are easy to
@@ -183,24 +185,49 @@ fn main_folder(repo: &Repo) -> Result<PathBuf, BranchError> {
 pub struct TaskPlace {
     /// The task's id, for example `task-001`.
     pub id: String,
-    /// The working folder whose `.harness/runs/<id>` holds the task.
+    /// The working folder whose `.harness/runs/<id>` holds the task. For a
+    /// saved copy: the folder the list was read in (the task is not there).
     pub root: PathBuf,
+    /// The folder of saved task folders (`.git/harness/runs`) when the task
+    /// is read from there: its branch is not checked out, so it can only be
+    /// looked at (see [`saved_runs`]).
+    pub saved_copy: Option<PathBuf>,
 }
 
 impl TaskPlace {
     /// The folder of the task folders that holds this task.
     pub fn runs_dir(&self) -> PathBuf {
-        self.root.join(HARNESS_DIR).join("runs")
+        match &self.saved_copy {
+            Some(saved) => saved.clone(),
+            None => self.root.join(HARNESS_DIR).join("runs"),
+        }
+    }
+
+    /// Is the task read from the saved copies, so it cannot be changed here?
+    pub fn is_saved_copy(&self) -> bool {
+        self.saved_copy.is_some()
     }
 }
 
-/// Every task of the project, sorted by id: those in `repo`'s own folder and
-/// those in the tasks' own folders. A task found in both (merged, while its
-/// folder is still there) is read from its own folder, where its newest steps are.
+/// Every task of the project, sorted by id: those in `repo`'s own folder,
+/// those in the tasks' own folders, and then the saved copies of all others
+/// (finished on another branch, see [`saved_runs`]). A saved copy that is
+/// newer than the working folder's ([`saved_runs::is_newer`]) also wins: the
+/// branch checked out has an older copy of that task. A task found in both
+/// folders (merged, while its folder is still there) is read from its own
+/// folder, where its newest steps are.
+///
+/// The first call in a repository also imports the tasks committed on local
+/// branches before the saved copies existed ([`saved_runs::ids`]).
 pub fn task_places(repo: &Repo) -> Result<Vec<TaskPlace>, BranchError> {
-    let mut places: BTreeMap<String, PathBuf> = task_ids(&repo.runs_dir())?
+    let place = |id: &str, root: &Path| TaskPlace {
+        id: id.to_string(),
+        root: root.to_path_buf(),
+        saved_copy: None,
+    };
+    let mut places: BTreeMap<String, TaskPlace> = task_ids(&repo.runs_dir())?
         .into_iter()
-        .map(|id| (id, repo.root().to_path_buf()))
+        .map(|id| (id.clone(), place(&id, repo.root())))
         .collect();
     for tree in repo.worktrees()? {
         let Some(id) = tree
@@ -213,34 +240,68 @@ pub fn task_places(repo: &Repo) -> Result<Vec<TaskPlace>, BranchError> {
         let runs = tree.path.join(HARNESS_DIR).join("runs");
         // Only the folder's own task: other tasks there are older copies.
         if task_ids(&runs)?.iter().any(|found| found == id) {
-            places.insert(id.to_string(), tree.path);
+            places.insert(id.to_string(), place(id, &tree.path));
         }
     }
-    Ok(places
-        .into_iter()
-        .map(|(id, root)| TaskPlace { id, root })
-        .collect())
+    // Broken copies never hide the tasks of the working folders, so an
+    // error here only means fewer tasks in the list.
+    if let (Ok(saved), Ok(ids)) = (saved_runs::dir(repo), saved_runs::ids(repo)) {
+        for id in ids {
+            let copy = TaskPlace {
+                saved_copy: Some(saved.clone()),
+                ..place(&id, repo.root())
+            };
+            match places.entry(id.clone()) {
+                Entry::Vacant(free) => {
+                    free.insert(copy);
+                }
+                // An older copy carried over to this branch (made from the
+                // task's branch before its last steps or its pull request)
+                // is not shown: the saved copy is newer.
+                Entry::Occupied(mut found) => {
+                    let older = saved_runs::is_newer(
+                        &copy.runs_dir().join(&id),
+                        &found.get().runs_dir().join(&id),
+                    );
+                    if older {
+                        found.insert(copy);
+                    }
+                }
+            }
+        }
+    }
+    Ok(places.into_values().collect())
 }
 
-/// The id for the next new task. Task branches count too: a task on another
-/// branch is not in this branch's task folders, and its id must stay unused.
+/// The id for the next new task. Task branches and saved copies count too: a
+/// task on another branch is not in this branch's task folders, and its id
+/// must stay unused.
 pub fn next_task_id(repo: &Repo) -> Result<String, BranchError> {
     let folders = task_ids(&repo.runs_dir())?;
+    // A saved task's id is taken too, even after its branch was deleted.
+    let saved = saved_runs::ids(repo).unwrap_or_default();
     let branches = repo.branches_starting_with(BRANCH_PREFIX)?;
     let from_branches = branches
         .iter()
         .filter_map(|name| name.strip_prefix(BRANCH_PREFIX));
     Ok(following_task_id(
-        folders.iter().map(String::as_str).chain(from_branches),
+        folders
+            .iter()
+            .chain(&saved)
+            .map(String::as_str)
+            .chain(from_branches),
     ))
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::Path;
 
     use super::*;
+    use crate::task::handoff::{Handoff, NextStep, Role, Verdict, SCHEMA_VERSION};
+    use crate::task::orchestrator::{self, RunError};
+    use crate::task::scenario::Workflow;
+    use crate::task::store::TaskStore;
 
     const ON_GITHUB: &str = "[github]\nrepo = \"lisa/app\"\n";
 
@@ -506,6 +567,70 @@ mod tests {
         assert!(same(&places[1].root, task.root()));
         assert!(same(&places[2].root, merged.root()));
         assert_eq!(places[1].runs_dir(), places[1].root.join(".harness/runs"));
+    }
+
+    #[test]
+    fn a_task_from_a_branch_not_checked_out_is_listed_from_its_saved_copy() {
+        let (_dir, repo) = project();
+        let base = repo.current_branch().unwrap().unwrap();
+        repo.create_branch("qf1-a").unwrap();
+        orchestrator::create_task(&repo, "task-001", "Add a parser", Workflow::Task, 5).unwrap();
+        repo.switch_branch(&base).unwrap();
+        assert!(!repo.runs_dir().join("task-001").exists());
+
+        let places = task_places(&repo).unwrap();
+
+        assert_eq!(places.len(), 1);
+        assert!(places[0].is_saved_copy());
+        let (_store, state) = TaskStore::open(&places[0].runs_dir(), "task-001").unwrap();
+        assert_eq!(state.task_id, "task-001");
+        // Its id stays taken, also for a task created by hand.
+        assert_eq!(next_task_id(&repo).unwrap(), "task-002");
+        let again = orchestrator::create_task(&repo, "task-001", "Other", Workflow::Task, 5);
+        assert!(matches!(
+            again,
+            Err(RunError::Store(StoreError::TaskExists(_)))
+        ));
+
+        // With its branch checked out again, the working folder is read.
+        repo.switch_branch("qf1-a").unwrap();
+        let places = task_places(&repo).unwrap();
+        assert!(!places[0].is_saved_copy());
+        assert_eq!(places[0].runs_dir(), repo.runs_dir());
+    }
+
+    #[test]
+    fn an_older_copy_carried_to_another_branch_gives_way_to_the_saved_one() {
+        let (_dir, repo) = project();
+        repo.create_branch("qf1-time1").unwrap();
+        let (store, mut state) =
+            orchestrator::create_task(&repo, "time-1", "Clock", Workflow::Task, 5).unwrap();
+        // The next task's branch starts here, with the task's first records only.
+        repo.create_branch("qf1-time2").unwrap();
+        repo.switch_branch("qf1-time1").unwrap();
+        let handoff = Handoff {
+            schema_version: SCHEMA_VERSION,
+            task_id: "time-1".into(),
+            round: 1,
+            role: Role::Architect,
+            verdict: Verdict::Approved,
+            next_role: NextStep::To(Role::Human),
+            summary: "Design".into(),
+            skills_used: vec![],
+            files: vec![],
+            issues: vec![],
+            answer_to: None,
+        };
+        store.record(&mut state, &handoff, "notes").unwrap();
+        repo.commit_all("time-1 design").unwrap();
+        saved_runs::save(&repo, store.dir());
+
+        let on_own_branch = task_places(&repo).unwrap();
+        repo.switch_branch("qf1-time2").unwrap();
+        let on_next_branch = task_places(&repo).unwrap();
+
+        assert!(!on_own_branch[0].is_saved_copy());
+        assert!(on_next_branch[0].is_saved_copy());
     }
 
     #[test]

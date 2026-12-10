@@ -20,6 +20,7 @@ use super::{RunError, StopReason};
 use crate::git::Repo;
 use crate::task::agent::{AgentOutcome, RunEnd};
 use crate::task::handoff::Role;
+use crate::task::saved_runs;
 use crate::task::stop_request::{StopRequest, StopWhen};
 use crate::task::store::{StoreError, TaskStore};
 use crate::task::{Stage, TaskState, WaitReason};
@@ -60,6 +61,7 @@ pub(super) fn wait_for_user(
         state.task_id, state.round
     );
     repo.commit_paths(&[&store.state_file()], &message)?;
+    saved_runs::save(repo, store.dir());
     Ok(StopReason::WaitingForHuman(reason))
 }
 
@@ -83,6 +85,7 @@ pub fn continue_stopped(
         state.task_id, state.round
     );
     repo.commit_paths(&[&store.state_file()], &message)?;
+    saved_runs::save(repo, store.dir());
     Ok(true)
 }
 

@@ -212,7 +212,8 @@ fn eval_dir(repo: &Repo, id: &str) -> Result<PathBuf, EvalError> {
 fn finished_step(repo: &Repo, task: &str, step: &str) -> Result<(Role, PathBuf), EvalError> {
     let place = branch::task_places(repo)?
         .into_iter()
-        .find(|place| place.id == task)
+        // A saved copy has no working folder to run the step again in.
+        .find(|place| place.id == task && !place.is_saved_copy())
         .ok_or_else(|| EvalError::NoTask(task.to_string()))?;
     let no_step = || EvalError::NoStep {
         task: task.to_string(),

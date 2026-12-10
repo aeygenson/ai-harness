@@ -20,7 +20,9 @@ impl TasksTab {
         if self.is_running() {
             return None;
         }
+        // A saved copy is not in any working folder the agent could read.
         self.current()
+            .filter(|task| task.saved_copy.is_none())
             .map(|task| (task.id.clone(), task.root.clone()))
     }
 

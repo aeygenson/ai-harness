@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use super::RunError;
 use crate::git::Repo;
 use crate::task::handoff::Role;
+use crate::task::saved_runs;
 use crate::task::store::{StoreError, TaskStore};
 use crate::task::{Stage, TaskState};
 
@@ -90,6 +91,7 @@ pub fn note_for_role(
         state.task_id, state.round
     );
     repo.commit_paths(&[path.as_path()], &message)?;
+    saved_runs::save(repo, store.dir());
     Ok(role)
 }
 

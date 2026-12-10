@@ -39,6 +39,7 @@ mod login;
 mod parity;
 mod retro;
 mod secrets;
+mod status;
 mod tasks;
 mod triage;
 mod update;
@@ -69,7 +70,8 @@ use crate::info::{agents, models};
 use crate::login::login;
 use crate::retro::{retro, retro_apply, retro_show};
 use crate::secrets::{list_secrets, mcp_login, set_secret};
-use crate::tasks::{new_task, run, status, stop, until_stopped};
+use crate::status::status;
+use crate::tasks::{new_task, run, stop, until_stopped};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
@@ -247,13 +249,32 @@ pub(crate) fn open_repo(project: &Path) -> Result<Repo> {
 }
 
 /// Opens the task folder `runs/<task_id>`, in the project folder or in the
-/// task's own folder (see `branch::task_places`), and reads where the task stands.
+/// task's own folder (see `branch::task_places`), to change the task. A task
+/// that is only in the saved copies (its branch is not checked out) is
+/// refused: a change there would never reach git.
 pub(crate) fn open_task(repo: &Repo, task_id: &str) -> Result<(TaskStore, TaskState)> {
+    let (store, state, saved_copy) = read_task(repo, task_id)?;
+    if saved_copy {
+        bail!(
+            "{task_id} is not on the branch checked out here; only its saved copy is \
+             (.git/harness/runs). Check out the branch that holds it to change it; \
+             `harness status {task_id}` shows it from anywhere"
+        );
+    }
+    Ok((store, state))
+}
+
+/// Like [`open_task`], only to look at the task: it may also come from the
+/// saved copies (then the third value is `true`).
+pub(crate) fn read_task(repo: &Repo, task_id: &str) -> Result<(TaskStore, TaskState, bool)> {
     let place = branch::task_places(repo)?
         .into_iter()
         .find(|place| place.id == task_id);
+    let saved_copy = place.as_ref().is_some_and(branch::TaskPlace::is_saved_copy);
     let runs = place.map_or_else(|| repo.runs_dir(), |place| place.runs_dir());
-    TaskStore::open(&runs, task_id).with_context(|| format!("cannot open task {task_id}"))
+    let (store, state) =
+        TaskStore::open(&runs, task_id).with_context(|| format!("cannot open task {task_id}"))?;
+    Ok((store, state, saved_copy))
 }
 
 /// `harness init`: creates the git repository and `.harness/harness.toml` if
@@ -300,5 +321,27 @@ mod tests {
         assert_eq!(repo.changed_files().unwrap(), Vec::<String>::new());
         let (_, state) = open_task(&repo, "task-001").unwrap();
         assert_eq!(state.stage, Stage::Working(Role::Architect));
+    }
+
+    #[test]
+    fn a_task_on_a_branch_not_checked_out_is_shown_but_not_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repo::init(dir.path()).unwrap();
+        init(dir.path()).unwrap();
+        let base = repo.current_branch().unwrap().unwrap();
+        repo.create_branch("qf1-a").unwrap();
+        new_task(dir.path(), "task-001", "Build a parser", false).unwrap();
+        repo.switch_branch(&base).unwrap();
+
+        let (_, state, saved_copy) = read_task(&repo, "task-001").unwrap();
+        let error = open_task(&repo, "task-001").unwrap_err().to_string();
+
+        assert_eq!(state.stage, Stage::Working(Role::Architect));
+        assert!(saved_copy);
+        assert!(
+            error.contains("Check out the branch that holds it"),
+            "{error}"
+        );
+        status(dir.path(), "task-001").unwrap();
     }
 }

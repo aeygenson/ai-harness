@@ -37,8 +37,10 @@ pub enum OverviewError {
     RunLock(#[from] RunLockError),
 }
 
-/// Reads the overview of the project in `repo`. Changes nothing: a running
-/// harness is never disturbed (see [`run_lock::working`]). A task whose
+/// Reads the overview of the project in `repo`. Changes nothing in the
+/// project: a running harness is never disturbed (see [`run_lock::working`]);
+/// only the first read imports the old branches' tasks into `.git/harness`
+/// (see `saved_runs`). A task whose
 /// files cannot be read is left out (the Tasks tab shows why), so it never
 /// hides the running task.
 ///
@@ -50,6 +52,10 @@ pub fn overview(repo: &Repo) -> Result<Overview, OverviewError> {
     let running = working.as_ref().map(|w| w.task.as_str());
     let mut waiting = Vec::new();
     for place in branch::task_places(repo)? {
+        // A task whose branch is not checked out cannot be answered here.
+        if place.is_saved_copy() {
+            continue;
+        }
         let id = place.id.clone();
         let Ok((_store, state)) = TaskStore::open(&place.runs_dir(), &id) else {
             continue;

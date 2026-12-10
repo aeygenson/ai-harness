@@ -60,7 +60,9 @@ pub(super) fn definitions() -> Value {
     let mut tools = json!([
         tool(
             "list_tasks",
-            "Every task of the project: id, title, stage (who works or why it waits), round and round limit.",
+            "Every task of the project: id, title, stage (who works or why it waits), round and round limit. \
+             saved_copy: true means the task was finished on a branch not checked out now; it can be read, \
+             but decisions and runs need its branch checked out.",
             &json!({}),
             &[],
         ),
@@ -225,12 +227,13 @@ pub(super) fn call(
         return result;
     }
     // Each task is read where it lives: the project folder or its own folder.
-    let runs_of = |task: &str| read::task_runs(folders.root, task).map_err(CallError::Failed);
+    let place_of = |task: &str| read::task_place(folders.root, task).map_err(CallError::Failed);
+    let runs_of = |task: &str| place_of(task).map(|place| place.runs_dir());
     let value = match name {
         "list_tasks" => read::list_tasks(folders.root),
         "task_status" => {
             let task = text_argument(arguments, "task")?;
-            read::task_status(&runs_of(task)?, task)
+            read::task_status(&place_of(task)?)
         }
         "read_step" => {
             let step = number_argument(arguments, "step")?.unwrap_or(0);

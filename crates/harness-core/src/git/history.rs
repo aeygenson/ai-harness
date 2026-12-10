@@ -112,10 +112,17 @@ impl Repo {
     /// time of the commit that added it, in seconds since 1970, newest
     /// commits first. Empty when nothing there was committed or git failed.
     pub fn added_times(&self, path: &str) -> Vec<(String, u64)> {
+        self.added_times_on("HEAD", path)
+    }
+
+    /// Like [`Repo::added_times`], in the history of `revision` (for example
+    /// `refs/heads/qf1-time1`) instead of the commit checked out.
+    pub fn added_times_on(&self, revision: &str, path: &str) -> Vec<(String, u64)> {
         // Each commit prints a line «\u{1}<time>» and then the files it
         // added; no file name starts with that control character.
         let Ok(out) = self.git_literal(&[
             "log",
+            revision,
             "--no-renames",
             "--diff-filter=A",
             "--name-only",

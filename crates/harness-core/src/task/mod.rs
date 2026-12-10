@@ -12,8 +12,10 @@
 //! makes when it starts, which are not a reason to stop), `stop_request`
 //! (the user's «Stop after this step» and «Stop now»), `run_lock` (one
 //! harness at a time in a project folder, and `harness stop`), `overview`
-//! (what is going on in a project, for the main window's list) and `rethink`
-//! (noticing a task that loops, and the architect's new approach).
+//! (what is going on in a project, for the main window's list), `saved_runs`
+//! (a copy of every task's records outside the working folder, so finished
+//! tasks stay visible after a branch switch) and `rethink` (noticing a task
+//! that loops, and the architect's new approach).
 
 pub mod agent;
 pub mod agent_stubs;
@@ -33,6 +35,7 @@ pub mod pull_request;
 pub mod rethink;
 pub mod routes;
 pub mod run_lock;
+pub mod saved_runs;
 pub mod scenario;
 pub mod stop_request;
 pub mod store;

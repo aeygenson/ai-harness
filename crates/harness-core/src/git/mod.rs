@@ -5,6 +5,7 @@
 //! and there is no extra dependency to learn.
 
 mod branch;
+mod export;
 mod fingerprint;
 mod history;
 mod local_config;

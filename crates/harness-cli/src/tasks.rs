@@ -1,4 +1,4 @@
-//! `harness task new`, `run`, `approve`, `reject`, `stop` and `status`: moving
+//! `harness task new`, `run`, `approve`, `reject` and `stop`: moving
 //! a task through the roles.
 //!
 //! Every command that changes a task first holds the project's run lock
@@ -18,10 +18,9 @@ use harness_core::task::orchestrator::{self, GitAfterRole, Project, SameText, St
 use harness_core::task::run_lock::{self, RunLock};
 use harness_core::task::stop_request::{StopRequest, StopWhen};
 use harness_core::task::store::TaskStore;
-use harness_core::task::{Stage, TaskState, WaitReason, DEFAULT_MAX_ROUNDS};
+use harness_core::task::{TaskState, WaitReason, DEFAULT_MAX_ROUNDS};
 use harness_platform::stop::StopSignals;
 
-use crate::decide::step_name;
 use crate::{open_repo, open_task};
 
 /// `harness task new`: creates the task folder and commits it. Refuses a
@@ -385,35 +384,6 @@ pub(crate) fn stop(project: &Path, task_id: &str, now: bool) -> Result<()> {
     Ok(())
 }
 
-/// `harness status`: the task's round and stage, and one line per handoff.
-pub(crate) fn status(project: &Path, task_id: &str) -> Result<()> {
-    let repo = open_repo(project)?;
-    let (store, state) = open_task(&repo, task_id)?;
-    println!(
-        "{task_id}: round {} of {}, {:?}",
-        state.round, state.max_rounds, state.stage
-    );
-    if let Stage::WaitingForHuman(WaitReason::StoppedByUser(role)) = state.stage {
-        println!("  stopped by the user; `harness run {task_id}` continues the {role}");
-    }
-    if let Some(page) = state.pull_request.as_ref().and_then(|p| p.page()) {
-        println!("  pull request: {page}");
-    }
-    // The step's folder comes first: `harness reject --restore` takes it.
-    for step in store.steps()? {
-        let handoff = &step.handoff;
-        println!(
-            "  {} {:?} {:?} -> {:?}: {}",
-            step_name(&store, &step.dir),
-            handoff.role,
-            handoff.verdict,
-            handoff.next_role,
-            handoff.summary
-        );
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -422,6 +392,7 @@ mod tests {
     use harness_core::config::CONFIG_FILE;
 
     use harness_core::task::handoff::{NextStep, Verdict};
+    use harness_core::task::Stage;
 
     use super::*;
     use crate::decide::{decide, Decision};

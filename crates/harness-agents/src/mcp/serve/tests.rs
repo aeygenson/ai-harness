@@ -287,3 +287,47 @@ fn tool_names_are_the_tools_of_tools_list() {
     let listed = tools::definitions();
     assert_eq!(names.len(), listed.as_array().unwrap().len());
 }
+
+#[test]
+fn a_task_left_on_an_old_branch_is_listed_and_read_but_not_decided() {
+    use harness_core::git::Repo;
+    use harness_core::task::pull_request::PullRequest;
+    use harness_core::task::Stage;
+    let root = tempfile::tempdir().unwrap();
+    let repo = Repo::init(root.path()).unwrap();
+    fs::write(root.path().join("README.md"), "app\n").unwrap();
+    repo.commit_all("first").unwrap();
+    let base = repo.current_branch().unwrap().unwrap();
+    // Committed on the task's branch before the saved copies existed.
+    repo.create_branch("qf1-time1").unwrap();
+    let runs = repo.runs_dir();
+    fs::create_dir_all(&runs).unwrap();
+    let (store, mut state) =
+        TaskStore::create(&runs, "time-1", "Clock times", Workflow::Task, 5).unwrap();
+    let pull_request = PullRequest {
+        number: 7,
+        url: "https://github.com/lisa/app/pull/7".into(),
+    };
+    store.save_pull_request(&mut state, pull_request).unwrap();
+    store.save_stage(&mut state, Stage::Done).unwrap();
+    repo.commit_all("time-1 done").unwrap();
+    repo.switch_branch(&base).unwrap();
+    let server = Server::new(root.path());
+
+    let tasks = json_text(&call(&server, "list_tasks", &json!({})));
+    let status = json_text(&call(&server, "task_status", &json!({"task": "time-1"})));
+    let run = call(&server, "start_run", &json!({"task": "time-1"}));
+
+    assert_eq!(tasks[0]["id"], "time-1");
+    assert_eq!(tasks[0]["saved_copy"], true);
+    assert_eq!(tasks[0]["stage"], "done");
+    assert_eq!(
+        tasks[0]["pull_request"],
+        "https://github.com/lisa/app/pull/7"
+    );
+    assert_eq!(status["description"], "Clock times");
+    assert_eq!(status["saved_copy"], true);
+    assert_eq!(run["isError"], true);
+    let text = run["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("saved_copy: true needs its branch"), "{text}");
+}

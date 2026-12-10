@@ -2193,3 +2193,46 @@ fn a_note_to_a_stopped_role_goes_through_its_name() {
     assert_eq!(stage(&app), stopped);
     assert!(!root.join(".harness/runs/task-001/role-note.json").exists());
 }
+
+#[test]
+fn a_task_finished_on_another_branch_is_shown_from_its_saved_copy() {
+    use harness_core::task::pull_request::PullRequest;
+    use harness_core::task::{saved_runs, Stage};
+    let env = Env::new();
+    let root = env.path("test");
+    projects::init(&root).unwrap();
+    let repo = Repo::open(&root).unwrap();
+    let base = repo.current_branch().unwrap().unwrap();
+    // The task's records are committed on its own branch only.
+    repo.create_branch("qf1-time1").unwrap();
+    let (store, mut state) =
+        orchestrator::create_task(&repo, "time-1", "Clock times", Workflow::Task, 5).unwrap();
+    let pull_request = PullRequest {
+        number: 7,
+        url: "https://github.com/lisa/app/pull/7".into(),
+    };
+    store.save_pull_request(&mut state, pull_request).unwrap();
+    store.save_stage(&mut state, Stage::Done).unwrap();
+    repo.commit_all("time-1 done").unwrap();
+    saved_runs::save(&repo, store.dir());
+    // An unfinished one too: its role could otherwise be continued here.
+    orchestrator::create_task(&repo, "time-2", "Clock zones", Workflow::Task, 5).unwrap();
+    repo.switch_branch(&base).unwrap();
+    assert!(!root.join(".harness/runs/time-1").exists());
+
+    let mut app = env.app(&root);
+    click(&mut app, "time-1  ");
+
+    let text = screen_of_width(&mut app, 200);
+    assert!(text.contains("(saved copy)  PR #7"), "{text}");
+    assert!(
+        text.contains("time-1 is shown from its saved copy"),
+        "{text}"
+    );
+    // It can only be looked at: «To» offers nothing but a new task.
+    let tasks = app.tasks.as_ref().unwrap();
+    assert_eq!(tasks.options(), [tabs::tasks::Choice::NewTask]);
+    click(&mut app, "time-2  ");
+    let tasks = app.tasks.as_ref().unwrap();
+    assert_eq!(tasks.options(), [tabs::tasks::Choice::NewTask]);
+}

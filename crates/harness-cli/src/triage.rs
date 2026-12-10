@@ -21,7 +21,8 @@ pub(crate) fn triage(
 ) -> Result<()> {
     let mut repo = open_repo(project)?;
     if let Some(task_id) = task_id {
-        // A wrong id stops here, before an agent starts and searches in vain.
+        // A wrong id, or a task whose branch is not checked out, stops here,
+        // before an agent starts and searches in vain.
         open_task(&repo, task_id)?;
         // The agent looks in the task's own folder, where its files are. A
         // folder that is gone is not made again: triage only reads.

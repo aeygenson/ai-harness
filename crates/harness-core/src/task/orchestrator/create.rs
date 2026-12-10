@@ -4,6 +4,7 @@ use super::RunError;
 use crate::config::Config;
 use crate::git::Repo;
 use crate::task::branch;
+use crate::task::saved_runs;
 use crate::task::scenario::Workflow;
 use crate::task::store::{StoreError, TaskStore};
 use crate::task::{Stage, TaskState};
@@ -50,6 +51,7 @@ pub fn create_project_task(
     // wrong id then makes nothing, and the harness's own setup is committed on
     // the project's branch, so the new folder starts with it.
     TaskStore::check_new(&repo.runs_dir(), task_id)?;
+    refuse_saved_id(repo, task_id)?;
     repo.ensure_harness_ignores()?;
     let task_repo = branch::start(repo, config, task_id)?;
     let created = create_task_anyway(
@@ -79,6 +81,19 @@ fn refuse_same_text(repo: &Repo, description: &str) -> Result<(), RunError> {
     }
 }
 
+/// A task finished on another branch keeps its id: its saved copy would
+/// otherwise be overwritten by the new task's (see [`saved_runs`]).
+fn refuse_saved_id(repo: &Repo, task_id: &str) -> Result<(), StoreError> {
+    if saved_runs::ids(repo)
+        .unwrap_or_default()
+        .iter()
+        .any(|id| id == task_id)
+    {
+        return Err(StoreError::TaskExists(task_id.to_string()));
+    }
+    Ok(())
+}
+
 /// Like [`create_task`], but also when an unfinished task has the same text.
 pub fn create_task_anyway(
     repo: &Repo,
@@ -87,6 +102,7 @@ pub fn create_task_anyway(
     workflow: Workflow,
     max_rounds: u32,
 ) -> Result<(TaskStore, TaskState), RunError> {
+    refuse_saved_id(repo, task_id)?;
     repo.ensure_harness_ignores()?;
     let runs = repo.runs_dir();
     std::fs::create_dir_all(&runs).map_err(|source| StoreError::Io {
@@ -95,6 +111,7 @@ pub fn create_task_anyway(
     })?;
     let (store, state) = TaskStore::create(&runs, task_id, description, workflow, max_rounds)?;
     repo.commit_paths(&[store.dir()], &format!("{task_id}: new task"))?;
+    saved_runs::save(repo, store.dir());
     Ok((store, state))
 }
 
@@ -102,7 +119,11 @@ pub fn create_task_anyway(
 /// and line breaks do not count: a pasted copy of the same text matches.
 pub fn same_task(repo: &Repo, description: &str) -> Result<Option<(String, Stage)>, RunError> {
     let wanted = words(description);
-    for place in branch::task_places(repo)? {
+    // A saved copy cannot be continued here, so it is no reason to refuse.
+    for place in branch::task_places(repo)?
+        .into_iter()
+        .filter(|p| !p.is_saved_copy())
+    {
         // A task that cannot be read is no reason to refuse a new one.
         let Ok((task, state)) = TaskStore::open(&place.runs_dir(), &place.id) else {
             continue;
