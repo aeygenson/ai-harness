@@ -6,6 +6,7 @@ use harness_core::config::projects;
 use harness_core::plugins;
 
 use crate::ui::message::Message;
+use crate::ui::Form;
 use crate::{App, Purpose};
 
 impl App {
@@ -27,9 +28,8 @@ impl App {
             Purpose::InitFolder(path) => projects::init(path)
                 .map(|_| self.open(path))
                 .map_err(|e| e.to_string()),
-            Purpose::Model | Purpose::AcpCommand => {
-                self.set_role_text(&purpose, form.value(0));
-                Ok(())
+            Purpose::Model | Purpose::AcpCommand | Purpose::AcpProfile(_) => {
+                self.set_role_text(&purpose, &form)
             }
             Purpose::NewSkill => self.create_skill(&form),
             Purpose::RestoreSkill(name) => self.restore_skill(&name.clone()),
@@ -113,16 +113,22 @@ impl App {
         }
     }
 
-    /// A line typed on the Roles tab: the model or the ACP agent's command.
-    fn set_role_text(&mut self, purpose: &Purpose, value: &str) {
+    /// Lines typed on the Roles tab: the model, the ACP agent's command or a
+    /// role's ACP profile (whose error keeps the form open).
+    fn set_role_text(&mut self, purpose: &Purpose, form: &Form) -> Result<(), String> {
         let Some(roles) = &mut self.roles else {
-            return;
+            return Ok(());
         };
-        if matches!(purpose, Purpose::AcpCommand) {
-            roles.set_acp_command(value);
-        } else {
-            roles.set_model(value);
+        match purpose {
+            Purpose::AcpCommand => roles.set_acp_command(form.value(0)),
+            Purpose::AcpProfile(role) => {
+                return roles
+                    .set_acp_profile(*role, form.value(0), form.value(1))
+                    .map_err(|problem| problem.text(&self.tr));
+            }
+            _ => roles.set_model(form.value(0)),
         }
+        Ok(())
     }
 
     /// Forgets the plugin catalog `name` and refreshes the views that show catalogs.

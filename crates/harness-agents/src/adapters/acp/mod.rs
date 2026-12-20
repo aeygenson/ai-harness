@@ -10,6 +10,11 @@
 //! rights (see [`permission`]). The harness offers no file or terminal
 //! methods: the agent uses its own tools.
 //!
+//! Some agents (such as `opencode acp`) end the whole turn with `cancelled` when a tool
+//! is refused, instead of going on without it. The harness then tells the
+//! agent, in a new prompt in the same session, what was refused and that the
+//! refusal is final, at most [`MAX_GO_ON`] times; see [`Chat::whole`].
+//!
 //! The protocol has no way to force an agent to ask first, so, as with
 //! every agent, the git check after the role is what decides which changed
 //! files stand, and the tripwire watches what git cannot see.
@@ -29,11 +34,22 @@ use serde_json::Value;
 use crate::process::{self, failed, AgentLines, AgentStdin};
 use crate::role_settings::RoleSettings;
 pub use generic::Acp;
-use permission::Place;
+use permission::{Place, Refused};
 use protocol::{Message, INITIALIZE_ID, NEW_SESSION_ID, PROMPT_ID, PROTOCOL_VERSION};
 
 /// The only end of a turn that means the agent finished its work.
 const END_TURN: &str = "end_turn";
+
+/// The end of a turn that was called off. The harness never sends
+/// `session/cancel` (the user's stop ends the whole agent instead), so this
+/// comes from the agent, or from a permission answer called off for lack of a
+/// fitting option (see [`permission::answer`]).
+const CANCELLED: &str = "cancelled";
+
+/// How many times the harness asks an agent that called its turn off after a
+/// refusal to go on without the refused tool. Two is enough for an agent that
+/// listens; one that asks for the same thing again would only loop.
+const MAX_GO_ON: u64 = 2;
 
 /// How the conversation ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +134,7 @@ async fn talk<'s>(
         lines: &mut lines,
         place,
         notes: &mut notes,
+        refused: Vec::new(),
     };
     let turn = chat.whole(servers, prompt).await;
     (lines, (turn, notes))
@@ -129,6 +146,8 @@ struct Chat<'c, 's, 'p> {
     lines: &'c mut AgentLines<'s>,
     place: Place<'p>,
     notes: &'c mut Vec<String>,
+    /// What the harness refused during the current prompt.
+    refused: Vec<Refused>,
 }
 
 impl Chat<'_, '_, '_> {
@@ -154,15 +173,45 @@ impl Chat<'_, '_, '_> {
         let Some(session_id) = session.get("sessionId").and_then(Value::as_str) else {
             return Turn::Broken("the agent opened a session without an id".into());
         };
-        let answer = match self
-            .ask(PROMPT_ID, &protocol::prompt(session_id, prompt))
-            .await
-        {
-            Ok(answer) => answer,
-            Err(turn) => return turn,
-        };
-        let reason = answer.get("stopReason").and_then(Value::as_str);
-        Turn::Ended(reason.unwrap_or("none given").to_string())
+        self.prompt_until_done(session_id, prompt).await
+    }
+
+    /// Sends the prompt; when the agent calls its turn off after a refusal,
+    /// tells it to go on without the refused tool, at most [`MAX_GO_ON`] times.
+    async fn prompt_until_done(&mut self, session_id: &str, prompt: &str) -> Turn {
+        let mut text = prompt.to_string();
+        // `go_on` counts the follow-up prompts; each takes the next request id.
+        for go_on in 0..=MAX_GO_ON {
+            let id = PROMPT_ID + go_on;
+            self.refused.clear();
+            let answer = match self.ask(id, &protocol::prompt(id, session_id, &text)).await {
+                Ok(answer) => answer,
+                Err(turn) => return turn,
+            };
+            let reason = answer.get("stopReason").and_then(Value::as_str);
+            let reason = reason.unwrap_or("none given").to_string();
+            // Only a turn called off after a refusal in this same turn gets
+            // another chance; any other end, success included, is final.
+            if reason != CANCELLED || self.refused.is_empty() {
+                return Turn::Ended(reason);
+            }
+            if go_on < MAX_GO_ON {
+                self.notes.push(format!(
+                    "harness asked the agent to go on without the refused tool ({} of {MAX_GO_ON})",
+                    go_on + 1
+                ));
+                text = permission::go_on_prompt(&self.refused);
+            }
+        }
+        let last = self
+            .refused
+            .last()
+            .map_or("", |refused| refused.action.as_str());
+        Turn::Broken(format!(
+            "it ended its turn with `{CANCELLED}` after each refusal, also after the harness \
+             asked it {MAX_GO_ON} times to go on without the refused tool (last: `{last}`). \
+             Give the role another agent, or change the task so this role does not need it"
+        ))
     }
 
     /// Sends the request `line` and reads until its answer, meanwhile
@@ -195,8 +244,11 @@ impl Chat<'_, '_, '_> {
         if method != "session/request_permission" {
             return protocol::not_offered(id, method);
         }
-        let (result, note) = permission::answer(self.place, params);
-        self.notes.extend(note);
+        let (result, refused) = permission::answer(self.place, params);
+        if let Some(refused) = refused {
+            self.notes.push(refused.note());
+            self.refused.push(refused);
+        }
         protocol::answer(id, &result)
     }
 

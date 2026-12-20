@@ -7,7 +7,6 @@ use ratatui::Frame;
 
 use harness_core::config::{independence, trifecta, AgentKind};
 use harness_core::task::handoff::Role;
-use harness_core::text;
 
 use super::tab::{Focus, RolesTab, Row};
 use crate::ui::i18n::I18n;
@@ -15,10 +14,6 @@ use crate::ui::theme;
 use crate::ui::{
     buttons, draw_list, panel, selected, unsaved_note, ButtonId, Hits, ListId, ListView, Target,
 };
-
-/// How much of the ACP command is shown: it comes from `harness.toml`, which
-/// anyone could have edited, so a very long line is cut rather than trusted.
-const ACP_SHOWN: usize = 120;
 
 impl RolesTab {
     pub fn draw(&self, frame: &mut Frame, area: Rect, hits: &mut Hits, tr: &I18n) {
@@ -218,8 +213,8 @@ impl RolesTab {
                     lines.push((None, Line::default()));
                     self.effort_line(effort, tr)
                 }
-                Row::AcpCommand => {
-                    lines.extend(self.acp_lines(index, tr));
+                Row::AcpCommand | Row::AcpProfile => {
+                    lines.extend(self.acp_lines(row == Row::AcpProfile, index, tr));
                     continue;
                 }
                 Row::Skill(name) => {
@@ -273,21 +268,5 @@ impl RolesTab {
             }
         }
         lines
-    }
-
-    /// The command of the ACP agent: a heading, the clickable command and a hint.
-    fn acp_lines(&self, index: usize, tr: &I18n) -> [(Option<usize>, Line<'static>); 4] {
-        let shown = self.acp_line().map_or_else(
-            || tr.t("roles.acp_none").to_string(),
-            |command| text::safe_line(&command, ACP_SHOWN),
-        );
-        let heading = tr.t("roles.acp_command").to_string();
-        let hint = tr.t("roles.acp_hint").to_string();
-        [
-            (None, Line::default()),
-            (None, Line::styled(heading, theme::bold())),
-            (Some(index), Line::from(format!("  {shown}"))),
-            (None, Line::styled(hint, theme::dim())),
-        ]
     }
 }

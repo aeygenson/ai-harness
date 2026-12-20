@@ -23,6 +23,7 @@
 //! comments), `save` (checking and committing a changed file) and `projects`
 //! (the list of the user's projects).
 
+mod acp;
 mod agent_kind;
 pub mod edit;
 mod github;
@@ -31,6 +32,7 @@ pub mod projects;
 pub mod save;
 pub mod trifecta;
 
+pub use acp::{AcpCommand, AcpConfig, AcpRoleConfig};
 pub use agent_kind::{AgentKind, UnknownAgent};
 pub use github::{is_repo, GitHubConfig};
 
@@ -69,6 +71,10 @@ agent_timeout_minutes = 30
 #   [acp]
 #   command = "opencode"
 #   args = ["acp"]
+# and a role may have its own profile: its own command and args, or plain
+# variables such as the path of its own settings file, never a key:
+#   [acp.roles.architect]
+#   env = { OPENCODE_CONFIG = "/home/me/.config/opencode/read-only.json" }
 # ).
 # Add `model = "..."` to pick a model, for example "opus" for claude,
 # "deepseek-v4-pro" for dsh (default "deepseek-flash") or "z-ai/glm-5.3" for
@@ -173,18 +179,6 @@ pub struct Config {
     /// The command of the agent that roles with `agent = "acp"` run.
     #[serde(default)]
     pub acp: Option<AcpConfig>,
-}
-
-/// `[acp]`: how to start an agent that speaks the Agent Client Protocol,
-/// for example `command = "opencode"` with `args = ["acp"]`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AcpConfig {
-    /// The program, by name (looked up in `PATH`) or as a full path.
-    pub command: String,
-    /// Its arguments that start it in ACP mode.
-    #[serde(default)]
-    pub args: Vec<String>,
 }
 
 /// `[retro]`: which agent reads the history and proposes skill changes.
@@ -385,6 +379,9 @@ impl Config {
                 "[roles.{role}] cannot have extra_commands: only a role that runs checks \
                  (security) can"
             )));
+        }
+        if let Some(acp) = &config.acp {
+            acp.check(roles).map_err(serde::de::Error::custom)?;
         }
         Ok(config)
     }

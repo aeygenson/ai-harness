@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use harness_core::config::AcpConfig;
+use harness_core::config::{AcpConfig, AcpRoleConfig};
 use harness_core::mcp::McpServer;
 use harness_core::secret::Secret;
 use harness_core::task::agent::{AgentRunner, RoleJob, RunEnd};
@@ -22,6 +22,7 @@ const HELLO: &str = r#"{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"au
 const SESSION: &str = r#"{"jsonrpc":"2.0","id":1,"result":{"sessionId":"s1"}}"#;
 const UPDATE: &str = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Working on it"}}}}"#;
 const ASK_PUSH: &str = r#"{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"t1","title":"git push https://key-12345678@host","kind":"execute","rawInput":{"command":"git push https://key-12345678@host"}},"options":[{"optionId":"yes","name":"Allow","kind":"allow_once"},{"optionId":"no","name":"Reject","kind":"reject_once"}]}}"#;
+const ASK_LS: &str = r#"{"jsonrpc":"2.0","id":"p2","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"t2","title":"ls -la","kind":"execute","rawInput":{"command":"ls -la"}},"options":[{"optionId":"once","name":"Allow once","kind":"allow_once"},{"optionId":"reject","name":"Reject","kind":"reject_once"}]}}"#;
 const ASK_FILE: &str = r#"{"jsonrpc":"2.0","id":9,"method":"fs/read_text_file","params":{"sessionId":"s1","path":"/etc/passwd"}}"#;
 
 /// The folder of one test: the project, the saved lines and the fake agent.
@@ -84,6 +85,7 @@ fn acp(program: &Path, role: Role) -> Acp {
     let config = AcpConfig {
         command: "never-used".into(),
         args: vec!["acp".into()],
+        roles: BTreeMap::new(),
     };
     Acp::new(&config, settings(role)).with_program(program)
 }
@@ -230,4 +232,157 @@ async fn gemini_runs_in_a_home_of_its_own_with_the_saved_login() {
     // The temporary home is gone after the role.
     assert!(!Path::new(home).exists());
     assert!(!env.contains("key-12345678"), "{env}");
+}
+
+#[tokio::test]
+async fn a_role_profile_gives_the_agent_its_own_arguments_and_variables() {
+    let s = Setup::new();
+    let program = s.agent(&format!(
+        "save-env {{saved}}/env.txt\nsave-args {{saved}}/args.txt\n\
+         read-line\nprint {HELLO}\nread-line\nprint {SESSION}\nread-line\n\
+         print {{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{{\"stopReason\":\"end_turn\"}}}}\n"
+    ));
+    // The role's own program is the fake; the common one does not exist.
+    let profile = AcpRoleConfig {
+        command: Some(program.to_string_lossy().into_owned()),
+        args: vec!["acp".into(), "--profile".into(), "read".into()],
+        env: BTreeMap::from([("OPENCODE_CONFIG".to_string(), "/c/read.json".to_string())]),
+    };
+    let config = AcpConfig {
+        command: "no-such-agent".into(),
+        args: vec!["acp".into()],
+        roles: BTreeMap::from([(Role::Architect, profile)]),
+    };
+    let agent = Acp::new(&config, settings(Role::Architect));
+
+    let outcome = agent.run(&s.job(Role::Architect)).await;
+
+    assert_eq!(outcome.end, RunEnd::Succeeded, "{}", outcome.log);
+    let args = fs::read_to_string(s.saved("args.txt")).unwrap();
+    assert_eq!(args, "acp\n--profile\nread\n");
+    let env = fs::read_to_string(s.saved("env.txt")).unwrap();
+    assert!(env.contains("OPENCODE_CONFIG=/c/read.json"), "{env}");
+}
+
+/// The stop reason `reason` as the answer to the harness's prompt `id`.
+fn ended(id: u64, reason: &str) -> String {
+    format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"stopReason\":\"{reason}\"}}}}")
+}
+
+#[tokio::test]
+async fn an_agent_that_calls_its_turn_off_after_a_refusal_is_told_to_go_on_without_it() {
+    // OpenCode ends the whole turn with `cancelled` when a tool is refused.
+    let s = Setup::new();
+    let program = s.agent(&format!(
+        "read-line\nprint {HELLO}\nread-line\nprint {SESSION}\nread-line\n\
+         print {ASK_LS}\nsave-line {{saved}}/permission.json\nprint {}\n\
+         save-line {{saved}}/go-on.json\nprint {}\n",
+        ended(2, "cancelled"),
+        ended(3, "end_turn"),
+    ));
+
+    let outcome = acp(&program, Role::Architect)
+        .run(&s.job(Role::Architect))
+        .await;
+
+    assert_eq!(outcome.end, RunEnd::Succeeded, "{}", outcome.log);
+    // The refusal stands: the harness chose the agent's "reject".
+    assert_eq!(
+        s.read_json("permission.json")["result"]["outcome"]["optionId"],
+        "reject"
+    );
+    let go_on = s.read_json("go-on.json");
+    assert_eq!(go_on["id"], 3);
+    assert_eq!(go_on["method"], "session/prompt");
+    assert_eq!(go_on["params"]["sessionId"], "s1");
+    let text = go_on["params"]["prompt"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("- `ls -la`: this role runs no commands"),
+        "{text}"
+    );
+    assert!(text.contains("Do not ask for it again"), "{text}");
+    assert!(
+        outcome.log.contains("harness refused ls -la"),
+        "{}",
+        outcome.log
+    );
+    assert!(
+        outcome
+            .log
+            .contains("go on without the refused tool (1 of 2)"),
+        "{}",
+        outcome.log
+    );
+}
+
+#[tokio::test]
+async fn an_agent_that_keeps_calling_its_turn_off_after_refusals_fails_the_role() {
+    let s = Setup::new();
+    let program = s.agent(&format!(
+        "read-line\nprint {HELLO}\nread-line\nprint {SESSION}\n\
+         read-line\nprint {ASK_LS}\nread-line\nprint {}\n\
+         read-line\nprint {ASK_LS}\nread-line\nprint {}\n\
+         save-line {{saved}}/last.json\nprint {ASK_LS}\nread-line\nprint {}\n",
+        ended(2, "cancelled"),
+        ended(3, "cancelled"),
+        ended(4, "cancelled"),
+    ));
+
+    let outcome = acp(&program, Role::Architect)
+        .run(&s.job(Role::Architect))
+        .await;
+
+    let RunEnd::Failed(message) = &outcome.end else {
+        panic!("{:?}\n{}", outcome.end, outcome.log);
+    };
+    assert!(message.contains("asked it 2 times"), "{message}");
+    assert!(message.contains("last: `ls -la`"), "{message}");
+    assert!(!outcome.log.contains("(3 of 2)"), "{}", outcome.log);
+    // Both follow-ups were sent: the last prompt is number 4.
+    assert_eq!(s.read_json("last.json")["id"], 4);
+    assert!(outcome.log.contains("(2 of 2)"), "{}", outcome.log);
+}
+
+#[tokio::test]
+async fn a_turn_called_off_without_a_refusal_fails_the_role() {
+    let s = Setup::new();
+    let program = s.agent(&format!(
+        "read-line\nprint {HELLO}\nread-line\nprint {SESSION}\nread-line\nprint {}\n",
+        ended(2, "cancelled"),
+    ));
+
+    let outcome = acp(&program, Role::Developer)
+        .run(&s.job(Role::Developer))
+        .await;
+
+    assert!(
+        matches!(&outcome.end, RunEnd::Failed(m) if m.contains("stopped before the end: cancelled")),
+        "{:?}",
+        outcome.end
+    );
+    assert!(!outcome.log.contains("go on without"), "{}", outcome.log);
+}
+
+#[tokio::test]
+async fn a_later_turn_called_off_without_a_new_refusal_fails_the_role() {
+    // The refusal of the first turn does not count for the follow-up turn.
+    let s = Setup::new();
+    let program = s.agent(&format!(
+        "read-line\nprint {HELLO}\nread-line\nprint {SESSION}\n\
+         read-line\nprint {ASK_LS}\nread-line\nprint {}\n\
+         read-line\nprint {}\n",
+        ended(2, "cancelled"),
+        ended(3, "cancelled"),
+    ));
+
+    let outcome = acp(&program, Role::Architect)
+        .run(&s.job(Role::Architect))
+        .await;
+
+    assert!(
+        matches!(&outcome.end, RunEnd::Failed(m) if m.contains("stopped before the end: cancelled")),
+        "{:?}",
+        outcome.end
+    );
+    assert!(!outcome.log.contains("(2 of 2)"), "{}", outcome.log);
 }

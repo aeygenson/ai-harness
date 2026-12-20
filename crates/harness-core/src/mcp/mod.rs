@@ -315,28 +315,37 @@ fn check_server_name(name: &str) -> Result<(), McpError> {
 }
 
 fn check_variable(server: &str, name: &str) -> Result<(), McpError> {
-    let well_formed = name
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_uppercase() || c == '_')
-        && name
-            .chars()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
-    if !well_formed {
+    if !is_variable_name(name) {
         return Err(McpError::BadVariable {
             server: server.to_string(),
             name: name.to_string(),
         });
     }
-    if harness_platform::env::is_reserved(name)
-        || RESERVED_PREFIXES.iter().any(|p| name.starts_with(p))
-    {
+    if is_reserved_variable(name) {
         return Err(McpError::ReservedVariable {
             server: server.to_string(),
             name: name.to_string(),
         });
     }
     Ok(())
+}
+
+/// A variable name in capitals, digits and `_`, not starting with a digit.
+/// Capitals only, so `Path` cannot stand in for `PATH` on Windows.
+pub(crate) fn is_variable_name(name: &str) -> bool {
+    name.chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_uppercase() || c == '_')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// A variable the harness or the agents set or read themselves
+/// (`harness_platform::env::is_reserved` and [`RESERVED_PREFIXES`]).
+pub(crate) fn is_reserved_variable(name: &str) -> bool {
+    harness_platform::env::is_reserved(name)
+        || RESERVED_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
 #[cfg(test)]
