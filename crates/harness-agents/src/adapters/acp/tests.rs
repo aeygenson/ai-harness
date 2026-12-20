@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use harness_core::config::AcpConfig;
+use harness_core::config::{AcpConfig, AcpRoleConfig};
 use harness_core::mcp::McpServer;
 use harness_core::secret::Secret;
 use harness_core::task::agent::{AgentRunner, RoleJob, RunEnd};
@@ -84,6 +84,7 @@ fn acp(program: &Path, role: Role) -> Acp {
     let config = AcpConfig {
         command: "never-used".into(),
         args: vec!["acp".into()],
+        roles: BTreeMap::new(),
     };
     Acp::new(&config, settings(role)).with_program(program)
 }
@@ -230,4 +231,34 @@ async fn gemini_runs_in_a_home_of_its_own_with_the_saved_login() {
     // The temporary home is gone after the role.
     assert!(!Path::new(home).exists());
     assert!(!env.contains("key-12345678"), "{env}");
+}
+
+#[tokio::test]
+async fn a_role_profile_gives_the_agent_its_own_arguments_and_variables() {
+    let s = Setup::new();
+    let program = s.agent(&format!(
+        "save-env {{saved}}/env.txt\nsave-args {{saved}}/args.txt\n\
+         read-line\nprint {HELLO}\nread-line\nprint {SESSION}\nread-line\n\
+         print {{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{{\"stopReason\":\"end_turn\"}}}}\n"
+    ));
+    // The role's own program is the fake; the common one does not exist.
+    let profile = AcpRoleConfig {
+        command: Some(program.to_string_lossy().into_owned()),
+        args: vec!["acp".into(), "--profile".into(), "read".into()],
+        env: BTreeMap::from([("OPENCODE_CONFIG".to_string(), "/c/read.json".to_string())]),
+    };
+    let config = AcpConfig {
+        command: "no-such-agent".into(),
+        args: vec!["acp".into()],
+        roles: BTreeMap::from([(Role::Architect, profile)]),
+    };
+    let agent = Acp::new(&config, settings(Role::Architect));
+
+    let outcome = agent.run(&s.job(Role::Architect)).await;
+
+    assert_eq!(outcome.end, RunEnd::Succeeded, "{}", outcome.log);
+    let args = fs::read_to_string(s.saved("args.txt")).unwrap();
+    assert_eq!(args, "acp\n--profile\nread\n");
+    let env = fs::read_to_string(s.saved("env.txt")).unwrap();
+    assert!(env.contains("OPENCODE_CONFIG=/c/read.json"), "{env}");
 }

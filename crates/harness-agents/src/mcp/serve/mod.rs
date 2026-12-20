@@ -63,8 +63,11 @@ decision never lands on a task that has moved on. Agents a role can use (read_se
 which role has which): claude, codex, antigravity (Google's models), dsh, dsh+nvidia, cursor, \
 and acp: any agent that speaks the Agent Client Protocol, such as OpenCode, started with the \
 command in [acp] of harness.toml (for example command = \"opencode\", args = [\"acp\"]); it \
-uses its own login and model. Gemini CLI is hidden: Google no longer serves it with a \
-personal login, so suggest antigravity instead. The person picks each role's agent on the \
+uses its own login and model. A role can have its own ACP profile in [acp.roles.<role>]: its own \
+command and args, or env with plain variables such as OPENCODE_CONFIG (no keys: harness.toml \
+goes into git); the harness answers every permission request by the role's rights. Gemini CLI \
+is hidden: Google no longer serves it with a personal login, so suggest antigravity instead. \
+The person picks each role's agent on the \
 Roles tab of `harness tui` or in harness.toml. To check that the \
 harness's brakes work on this computer (after an update, on a new computer, before a long \
 unattended run), call drill: a fire drill in a temporary folder that takes a few seconds. \

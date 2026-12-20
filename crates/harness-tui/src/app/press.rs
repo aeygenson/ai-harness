@@ -297,6 +297,19 @@ impl App {
                     .field(tr.t("roles.acp_field"), &command),
                 ));
             }
+            Action::EditAcpProfile(role, command, env) => {
+                let tr = &self.tr;
+                self.form = Some((
+                    Purpose::AcpProfile(role),
+                    Form::new(
+                        tr.t("roles.acp_profile_title"),
+                        tr.t("roles.acp_profile_text"),
+                        tr.t("roles.acp_ok"),
+                    )
+                    .field(tr.t("roles.acp_profile_command"), &command)
+                    .field(tr.t("roles.acp_profile_env"), &env),
+                ));
+            }
         }
     }
 }

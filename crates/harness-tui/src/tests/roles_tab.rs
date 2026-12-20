@@ -137,6 +137,85 @@ fn an_acp_agent_gets_its_command_on_the_roles_tab() {
 }
 
 #[test]
+fn a_role_gets_its_own_acp_profile_on_the_roles_tab() {
+    let env = Env::new();
+    let root = env.path("test");
+    project(&root);
+    let mut app = env.app(&root);
+    click(&mut app, "2 Roles");
+    click(&mut app, "architect  claude");
+    click(&mut app, "( ) acp ");
+    click(&mut app, "not set: click or Enter");
+    fill(&mut app, "opencode acp");
+    key(&mut app, KeyCode::Enter);
+    assert!(screen(&mut app).contains("none: the common command"));
+
+    // A secret is refused in the form, which stays open with the reason.
+    click(&mut app, "none: the common command");
+    key(&mut app, KeyCode::Tab);
+    fill(&mut app, "KEY=secret:opencode");
+    key(&mut app, KeyCode::Enter);
+    let (_, form) = app.form.as_ref().expect("the form stays open");
+    assert!(
+        form.error.as_deref().unwrap_or("").contains("secrets"),
+        "{:?}",
+        form.error
+    );
+    fill(&mut app, "OPENCODE_CONFIG=/c/read.json");
+    key(&mut app, KeyCode::Enter);
+    assert!(screen(&mut app).contains("OPENCODE_CONFIG=/c/read.json"));
+    click(&mut app, " Save ");
+
+    let acp = config(&root).acp.unwrap();
+    assert_eq!(acp.command, "opencode");
+    let profile = &acp.roles[&Role::Architect];
+    assert_eq!(profile.command, None);
+    assert_eq!(profile.env["OPENCODE_CONFIG"], "/c/read.json");
+
+    // Changing the common command keeps the role's profile.
+    click(&mut app, "opencode acp");
+    fill(&mut app, "opencode2 acp");
+    key(&mut app, KeyCode::Enter);
+    click(&mut app, " Save ");
+    let acp = config(&root).acp.unwrap();
+    assert_eq!(acp.command, "opencode2");
+    assert!(acp.roles.contains_key(&Role::Architect));
+}
+
+#[test]
+fn an_unchanged_profile_form_keeps_a_value_with_a_space() {
+    let env = Env::new();
+    let root = env.path("test");
+    project(&root);
+    let path = root.join(".harness/harness.toml");
+    let toml = fs::read_to_string(&path).unwrap().replacen(
+        "[roles.architect]\nagent = \"claude\"",
+        "[roles.architect]\nagent = \"acp\"",
+        1,
+    );
+    let toml = format!(
+        "{toml}\n[acp]\ncommand = \"opencode\"\nargs = [\"acp\"]\n\n\
+         [acp.roles.architect]\nenv = {{ OPENCODE_CONFIG = \"/a b/read.json\" }}\n"
+    );
+    fs::write(&path, toml).unwrap();
+    let mut app = env.app(&root);
+    click(&mut app, "2 Roles");
+    click(&mut app, "architect  acp");
+
+    click(&mut app, "OPENCODE_CONFIG=/a b/read.json");
+    key(&mut app, KeyCode::Enter);
+
+    assert!(app.form.is_none(), "the form took the unchanged lines");
+    let acp = config(&root).acp.unwrap();
+    assert_eq!(
+        acp.roles[&Role::Architect].env["OPENCODE_CONFIG"],
+        "/a b/read.json"
+    );
+    let roles = app.roles.as_ref().unwrap();
+    assert!(!roles.changed(), "nothing to save");
+}
+
+#[test]
 fn settings_that_fail_the_checks_are_not_saved() {
     let env = Env::new();
     let root = env.path("test");

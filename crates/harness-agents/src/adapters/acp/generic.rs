@@ -5,7 +5,13 @@
 //! [acp]
 //! command = "opencode"
 //! args = ["acp"]
+//!
+//! [acp.roles.architect]
+//! env = { OPENCODE_CONFIG = "/home/me/.config/opencode/read-only.json" }
 //! ```
+//!
+//! A role's profile (`[acp.roles.<role>]`) can give it its own program or
+//! extra environment variables, for example its own settings file.
 //!
 //! The harness knows nothing else about such an agent, so it keeps the
 //! agent's own login and settings in the user's home folder (an empty
@@ -27,8 +33,9 @@ const SIGN_IN: &str = "sign in with the agent's own command in a terminal, then 
 /// Runs a role with the ACP agent named in `[acp]`.
 #[derive(Debug, Clone)]
 pub struct Acp {
-    program: PathBuf,
-    args: Vec<String>,
+    config: AcpConfig,
+    /// A program that replaces every role's command; tests pass a fake one.
+    program: Option<PathBuf>,
     /// MCP servers and time limit of each role (no model, effort or plugins).
     settings: RoleSettings,
 }
@@ -37,23 +44,32 @@ impl Acp {
     /// The agent `config` names, running each role with its `settings`.
     pub fn new(config: &AcpConfig, settings: RoleSettings) -> Self {
         Self {
-            program: PathBuf::from(&config.command),
-            args: config.args.clone(),
+            config: config.clone(),
+            program: None,
             settings,
         }
     }
 
     /// Uses `program` instead of the one in `[acp]`; tests pass a fake program.
     pub fn with_program(mut self, program: impl Into<PathBuf>) -> Self {
-        self.program = program.into();
+        self.program = Some(program.into());
         self
     }
 }
 
 impl AgentRunner for Acp {
     async fn run(&self, job: &RoleJob) -> AgentOutcome {
-        let mut command = process::base_command(&self.program, &job.project_dir);
-        command.args(&self.args);
+        let role = self.config.for_role(job.role);
+        let program = self
+            .program
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(&role.command));
+        let mut command = process::base_command(&program, &job.project_dir);
+        command.args(&role.args);
+        // Plain values from harness.toml (secrets are refused there), added
+        // after the whitelist, so a profile can point the agent at its own
+        // settings file.
+        command.envs(&role.env);
         let speaker = Speaker {
             kind: AgentKind::Acp,
             sign_in: SIGN_IN,

@@ -21,6 +21,10 @@ impl RolesTab {
         if chosen == Some(AgentKind::Acp) {
             // The harness cannot choose an `acp` agent's model; it needs its command.
             rows.push(Row::AcpCommand);
+            // A role's profile changes the common command, so it needs one.
+            if self.who().is_some() && self.acp.is_some() {
+                rows.push(Row::AcpProfile);
+            }
         } else {
             rows.push(Row::Model(None));
             if let Some(list) = self.model_list() {
@@ -152,6 +156,13 @@ impl RolesTab {
                 Action::EditModel(typed.unwrap_or_default().to_string())
             }
             Row::AcpCommand => Action::EditAcp(self.acp_line().unwrap_or_default()),
+            Row::AcpProfile => match who {
+                Some(role) => {
+                    let (command, env) = self.profile_lines(role);
+                    Action::EditAcpProfile(role, command, env)
+                }
+                None => Action::None,
+            },
             Row::Effort => {
                 // The agent's default -> each level -> the agent's default.
                 let mut levels: Vec<Option<String>> = vec![None];

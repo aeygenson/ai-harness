@@ -121,6 +121,8 @@ enum Purpose {
     Model,
     /// The command of the `acp` agent (`[acp]`), from the Roles tab.
     AcpCommand,
+    /// The own ACP command and variables of this role, from the Roles tab.
+    AcpProfile(harness_core::task::handoff::Role),
     /// A new skill: its name and description.
     NewSkill,
     /// Delete the project's copy of a built-in skill.

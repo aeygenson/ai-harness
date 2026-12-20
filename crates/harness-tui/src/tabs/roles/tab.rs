@@ -33,6 +33,8 @@ pub enum Row {
     Effort,
     /// The command that starts the `acp` agent (`[acp]`), typed in a form.
     AcpCommand,
+    /// The selected role's own ACP command and variables (`[acp.roles.*]`).
+    AcpProfile,
     Skill(String),
     Mcp(String),
     Plugin(String),
@@ -46,6 +48,8 @@ pub enum Action {
     EditModel(String),
     /// Ask for the `acp` agent's command in a form; the current one is given.
     EditAcp(String),
+    /// Ask for this role's own ACP command and variables; the current ones are given.
+    EditAcpProfile(Role, String, String),
     /// Show this message.
     Say(String),
 }
@@ -273,26 +277,6 @@ impl RolesTab {
         self.roles = self.saved.roles.clone();
         self.retro = self.saved.retro.clone();
         self.acp = self.saved.acp.clone();
-    }
-
-    /// The `acp` agent's command as one line: the program and its arguments.
-    pub(super) fn acp_line(&self) -> Option<String> {
-        self.acp.as_ref().map(|acp| {
-            let mut words = vec![acp.command.clone()];
-            words.extend(acp.args.iter().cloned());
-            words.join(" ")
-        })
-    }
-
-    /// Sets the `acp` agent's command from one typed line: the first word is
-    /// the program, the others its arguments (no quotes: a word with a space
-    /// is not possible here). An empty line removes `[acp]`.
-    pub fn set_acp_command(&mut self, line: &str) {
-        let mut words = line.split_whitespace().map(str::to_string);
-        self.acp = words.next().map(|command| AcpConfig {
-            command,
-            args: words.collect(),
-        });
     }
 
     /// Checks, writes and commits the changes. The error is shown as it is.

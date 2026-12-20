@@ -2,10 +2,12 @@
 //! which skills, MCP servers and plugins it gets.
 //!
 //! `tab.rs` holds the tab's state, loading and saving; the other files add to
-//! the same `RolesTab` by topic: `choice.rs` (agent, model and level),
+//! the same `RolesTab` by topic: `acp.rs` (the ACP agent's command and the
+//! roles' profiles), `choice.rs` (agent, model and level),
 //! `events.rs` (the rows and the keys and mouse on them), `draw.rs` and
 //! `lines.rs` (drawing).
 
+mod acp;
 mod choice;
 mod draw;
 mod events;
