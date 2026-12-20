@@ -67,7 +67,8 @@ uses its own login and model. A role can have its own ACP profile in [acp.roles.
 command and args, or env with plain variables such as OPENCODE_CONFIG (no keys: harness.toml \
 goes into git); the harness answers every permission request by the role's rights, and if \
 such an agent ends its turn after a refusal, asks it up to 2 times to go on without the refused \
-tool. Gemini CLI is hidden: Google no longer serves it with a personal login, so suggest antigravity instead. \
+tool; if its model gives an empty reply (OpenCode: \"Response remained empty\"), the harness \
+opens one fresh session that is told to keep the work already done. Gemini CLI is hidden: Google no longer serves it with a personal login, so suggest antigravity instead. \
 The person picks each role's agent on the \
 Roles tab of `harness tui` or in harness.toml. To check that the \
 harness's brakes work on this computer (after an update, on a new computer, before a long \
