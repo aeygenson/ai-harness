@@ -20,6 +20,10 @@ use serde_json::{json, Value};
 /// How much of a refused tool's title or command goes into the log.
 const NOTE_CHARS: usize = 300;
 
+/// How many refused tools the follow-up prompt names: an agent that asks a
+/// thousand times in one turn must not get a prompt a thousand lines long.
+const GO_ON_LINES: usize = 5;
+
 /// Programs that run the rest of their line as a command (`bash -c "..."`):
 /// the command inside is checked instead.
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "cmd", "powershell", "pwsh"];
@@ -39,9 +43,29 @@ pub(super) struct Place<'a> {
     pub output_dir: &'a Path,
 }
 
+/// A tool the harness refused; [`refused`] cleans its text of control characters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Refused {
+    /// The tool's title, for people.
+    pub title: String,
+    /// The command of a shell tool, else the title; the retrospective counts these.
+    pub action: String,
+    /// Why the role may not run it.
+    pub why: String,
+}
+
+impl Refused {
+    /// Two lines for the log: one for people, and one in JSON for the
+    /// retrospective, which reads refusals from the role's log.
+    pub fn note(&self) -> String {
+        let line = json!({ "type": "harness_refused", "action": self.action });
+        format!("harness refused {}: {}\n{line}", self.title, self.why)
+    }
+}
+
 /// The result for `session/request_permission`: the agent's own option
-/// that allows once or refuses, and why it was refused (for the log).
-pub(super) fn answer(place: Place, params: &Value) -> (Value, Option<String>) {
+/// that allows once or refuses, and what was refused (for the log).
+pub(super) fn answer(place: Place, params: &Value) -> (Value, Option<Refused>) {
     let tool = params.get("toolCall").unwrap_or(&Value::Null);
     let refusal = refusal(place, tool);
     let options = params
@@ -70,22 +94,39 @@ pub(super) fn answer(place: Place, params: &Value) -> (Value, Option<String>) {
         // No option fits: the request is called off, which refuses it.
         None => json!({ "outcome": { "outcome": "cancelled" } }),
     };
-    let note = refusal.map(|why| refusal_note(tool, &why));
-    (outcome, note)
+    let refused = refusal.map(|why| refused(tool, &why));
+    (outcome, refused)
 }
 
-/// Two lines for the log: one for people, and one in JSON for the
-/// retrospective, which reads refusals from the role's log. The agent's text
-/// loses its control characters first, so it cannot add lines of its own.
-fn refusal_note(tool: &Value, why: &str) -> String {
+/// What was refused, in words. The agent's text loses its control characters
+/// first, so it cannot add lines of its own to the log or to a prompt.
+fn refused(tool: &Value, why: &str) -> Refused {
     let title = text::safe_line(title(tool), NOTE_CHARS);
     let action = if kind(tool) == Some("execute") {
         text::safe_line(&command_text(tool), NOTE_CHARS)
     } else {
         title.clone()
     };
-    let line = json!({ "type": "harness_refused", "action": action });
-    format!("harness refused {title}: {why}\n{line}")
+    let why = text::safe_line(why, NOTE_CHARS);
+    Refused { title, action, why }
+}
+
+/// The prompt that tells an agent, which called its turn off after the
+/// `refused` tools, to go on without them. Each tool is named once, in
+/// backticks, so the agent's own text cannot pass for the harness's words.
+pub(super) fn go_on_prompt(refused: &[Refused]) -> String {
+    let mut lines: Vec<String> = refused
+        .iter()
+        .map(|refused| format!("- `{}`: {}\n", refused.action, refused.why))
+        .collect();
+    lines.dedup();
+    lines.truncate(GO_ON_LINES);
+    format!(
+        "The harness refused:\n{}This is final for your role. Do not ask for it again and \
+         do not look for another way to do it. Go on with the task without it; if you \
+         cannot finish without it, say so in your handoff and end your turn.",
+        lines.concat()
+    )
 }
 
 /// What an option of the agent does, such as `allow_once`.
@@ -282,7 +323,8 @@ mod tests {
             project_dir: Path::new("/p"),
             output_dir: Path::new("/p/.harness/runs/task-001/inbox"),
         };
-        answer(place, &params)
+        let (outcome, refused) = answer(place, &params);
+        (outcome, refused.map(|refused| refused.note()))
     }
 
     fn chosen(answer: &(Value, Option<String>)) -> &str {
@@ -433,6 +475,29 @@ mod tests {
         let (outcome, _) = answer(place, &params);
 
         assert_eq!(outcome["outcome"]["outcome"], "cancelled");
+    }
+
+    #[test]
+    fn the_go_on_prompt_names_each_refused_tool_once_and_not_too_many() {
+        let refused = |action: &str| Refused {
+            title: action.to_string(),
+            action: action.to_string(),
+            why: "this role runs no commands".to_string(),
+        };
+        let mut many = vec![refused("ls"), refused("ls")];
+        many.extend((0..20).map(|n| refused(&format!("cat {n}"))));
+
+        let text = go_on_prompt(&many);
+
+        assert_eq!(
+            text.matches("- `ls`: this role runs no commands").count(),
+            1
+        );
+        assert_eq!(
+            text.lines().filter(|line| line.starts_with("- ")).count(),
+            GO_ON_LINES
+        );
+        assert!(text.contains("Do not ask for it again"), "{text}");
     }
 
     #[test]

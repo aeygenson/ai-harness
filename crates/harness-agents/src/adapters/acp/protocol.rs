@@ -16,7 +16,7 @@ pub(super) const PROTOCOL_VERSION: u64 = 1;
 pub(super) const INITIALIZE_ID: u64 = 0;
 /// See [`INITIALIZE_ID`].
 pub(super) const NEW_SESSION_ID: u64 = 1;
-/// See [`INITIALIZE_ID`].
+/// See [`INITIALIZE_ID`]. Follow-up prompts after a refusal take the next numbers.
 pub(super) const PROMPT_ID: u64 = 2;
 
 /// JSON-RPC's code for "the method does not exist" (also used for methods
@@ -66,13 +66,13 @@ fn server(server: &McpServer) -> Value {
     })
 }
 
-/// `session/prompt`: the role's whole prompt as one text block.
-pub(super) fn prompt(session_id: &str, text: &str) -> String {
+/// `session/prompt` number `id`: the whole prompt as one text block.
+pub(super) fn prompt(id: u64, session_id: &str, text: &str) -> String {
     let params = json!({
         "sessionId": session_id,
         "prompt": [{ "type": "text", "text": text }],
     });
-    request(PROMPT_ID, "session/prompt", &params)
+    request(id, "session/prompt", &params)
 }
 
 /// The harness's answer to a request of the agent.
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn requests_are_one_line_of_json_rpc() {
-        let line = prompt("s1", "Design a parser\nwith tests");
+        let line = prompt(PROMPT_ID, "s1", "Design a parser\nwith tests");
 
         assert!(!line.contains('\n'));
         let value: Value = serde_json::from_str(&line).unwrap();
