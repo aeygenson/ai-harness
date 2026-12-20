@@ -70,6 +70,10 @@ impl Setup {
 }
 
 fn settings(role: Role) -> RoleSettings {
+    settings_with_timeout(role, Duration::from_secs(20))
+}
+
+fn settings_with_timeout(role: Role, timeout: Duration) -> RoleSettings {
     let server = McpServer {
         name: "context7".into(),
         command: "npx".into(),
@@ -77,17 +81,21 @@ fn settings(role: Role) -> RoleSettings {
         env: BTreeMap::from([("KEY".to_string(), Secret::new("key-12345678"))]),
     };
     RoleSettings::default()
-        .with_timeout(Duration::from_secs(20))
+        .with_timeout(timeout)
         .with_mcp_servers(role, vec![server])
 }
 
 fn acp(program: &Path, role: Role) -> Acp {
+    acp_with(program, settings(role))
+}
+
+fn acp_with(program: &Path, settings: RoleSettings) -> Acp {
     let config = AcpConfig {
         command: "never-used".into(),
         args: vec!["acp".into()],
         roles: BTreeMap::new(),
     };
-    Acp::new(&config, settings(role)).with_program(program)
+    Acp::new(&config, settings).with_program(program)
 }
 
 #[tokio::test]
@@ -385,4 +393,285 @@ async fn a_later_turn_called_off_without_a_new_refusal_fails_the_role() {
         outcome.end
     );
     assert!(!outcome.log.contains("(2 of 2)"), "{}", outcome.log);
+}
+
+/// The error `OpenCode` 2.6.6 answered prompt `id` with in the live runs, as
+/// it printed it, after its model gave three empty replies.
+fn empty_reply(id: u64) -> String {
+    format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32603,\"message\":\"Internal error: Response remained empty after two continuations\",\"data\":{{\"service\":\"session\",\"errorName\":\"empty-response\"}}}}}}"
+    )
+}
+
+/// The answer to `session/new` number `id`, with the session `s2`.
+fn second_session(id: u64) -> String {
+    format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"sessionId\":\"s2\"}}}}")
+}
+
+/// The lines before the first prompt's answer: hello, session `s1`, the prompt read.
+fn up_to_the_prompt() -> String {
+    format!("read-line\nprint {HELLO}\nread-line\nprint {SESSION}\nread-line\n")
+}
+
+/// A request of the old session `s1` that comes after the fresh session opened.
+const LATE_ASK: &str = r#"{"jsonrpc":"2.0","id":"p9","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"t9","title":"edit src/lib.rs","kind":"edit","locations":[{"path":"src/lib.rs"}]},"options":[{"optionId":"once","name":"Allow once","kind":"allow_once"},{"optionId":"reject","name":"Reject","kind":"reject_once"}]}}"#;
+
+/// What the live Developer did before the error: a write tool that worked.
+const WROTE_A_FILE: &str = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"w1","status":"completed","kind":"edit","title":"write"}}}"#;
+
+#[tokio::test]
+async fn an_empty_reply_before_any_tool_gets_one_fresh_session() {
+    let s = Setup::new();
+    let program = s.agent(&format!(
+        "{}print {}\nread-line\n\
+         save-line {{saved}}/new2.json\nprint {}\n\
+         save-line {{saved}}/fresh.json\nprint {}\n",
+        up_to_the_prompt(),
+        empty_reply(2),
+        second_session(3),
+        ended(4, "end_turn"),
+    ));
+
+    let outcome = acp(&program, Role::Developer)
+        .run(&s.job(Role::Developer))
+        .await;
+
+    assert_eq!(outcome.end, RunEnd::Succeeded, "{}", outcome.log);
+    let new = s.read_json("new2.json");
+    assert_eq!(new["method"], "session/new");
+    assert_eq!(new["id"], 3);
+    // The fresh session gets the role's whole prompt again, then the note.
+    let fresh = s.read_json("fresh.json");
+    assert_eq!(fresh["id"], 4);
+    assert_eq!(fresh["params"]["sessionId"], "s2");
+    let text = fresh["params"]["prompt"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with("Design a parser\n\n"), "{text}");
+    assert!(text.contains("do not do finished work again"), "{text}");
+    assert!(
+        outcome
+            .log
+            .contains("fresh session after the agent's empty reply (1 of 1)"),
+        "{}",
+        outcome.log
+    );
+}
+
+#[tokio::test]
+async fn after_work_and_an_empty_reply_the_old_session_is_called_off_and_left_alone() {
+    // As the live Tester: a file written, then the empty reply.
+    let s = Setup::new();
+    let program = s.agent(&format!(
+        "{}print {WROTE_A_FILE}\nwrite {{saved}}/project/src/lib.rs\npub fn f() {{}}\nend\n\
+         print {}\nsave-line {{saved}}/cancel.json\nread-line\nprint {}\n\
+         save-line {{saved}}/fresh.json\nprint {LATE_ASK}\nsave-line {{saved}}/late.json\n\
+         print {}\n",
+        up_to_the_prompt(),
+        empty_reply(2),
+        second_session(3),
+        ended(4, "end_turn"),
+    ));
+
+    let outcome = acp(&program, Role::Developer)
+        .run(&s.job(Role::Developer))
+        .await;
+
+    assert_eq!(outcome.end, RunEnd::Succeeded, "{}", outcome.log);
+    // The work of the first session is where the agent left it.
+    let written = fs::read_to_string(s.project.join("src/lib.rs")).unwrap();
+    assert_eq!(written, "pub fn f() {}\n");
+    // The old session is called off before the fresh one opens.
+    let cancel = s.read_json("cancel.json");
+    assert_eq!(cancel["method"], "session/cancel");
+    assert_eq!(cancel["params"]["sessionId"], "s1");
+    assert!(cancel.get("id").is_none(), "{cancel}");
+    // The fresh prompt is number 4, right after the new session (3): no
+    // request was sent twice.
+    assert_eq!(s.read_json("fresh.json")["id"], 4);
+    // A late request of the old session runs nothing, though the Developer
+    // could edit that file in its own session.
+    let late = s.read_json("late.json");
+    assert_eq!(late["result"]["outcome"]["outcome"], "cancelled");
+    assert!(
+        outcome.log.contains("session it had already ended"),
+        "{}",
+        outcome.log
+    );
+    assert!(!outcome.log.contains("(2 of 1)"), "{}", outcome.log);
+}
+
+#[tokio::test]
+async fn an_empty_reply_in_the_fresh_session_too_fails_the_role_even_with_files_written() {
+    // Code and even a handoff exist: still no success without `end_turn`.
+    let s = Setup::new();
+    let program = s.agent(&format!(
+        "{}print {WROTE_A_FILE}\nwrite {{saved}}/project/src/lib.rs\npub fn f() {{}}\nend\n\
+         write {{saved}}/project/out/handoff.json\n{{}}\nend\n\
+         print {}\nread-line\nread-line\nprint {}\n\
+         read-line\nprint {}\n",
+        up_to_the_prompt(),
+        empty_reply(2),
+        second_session(3),
+        empty_reply(4),
+    ));
+
+    let outcome = acp(&program, Role::Developer)
+        .run(&s.job(Role::Developer))
+        .await;
+
+    let RunEnd::Failed(message) = &outcome.end else {
+        panic!("{:?}\n{}", outcome.end, outcome.log);
+    };
+    // The fake ended after the second error: had the harness tried a third
+    // session, it would have failed with "ended before it answered" instead.
+    assert!(message.contains("also in the fresh session"), "{message}");
+    assert!(message.contains("Response remained empty"), "{message}");
+    assert!(message.contains("give the role another agent"), "{message}");
+    assert!(outcome.log.contains("(1 of 1)"), "{}", outcome.log);
+    assert!(s.project.join("out/handoff.json").exists());
+}
+
+#[tokio::test]
+async fn an_agent_gone_after_the_empty_reply_still_names_the_empty_reply() {
+    // Whether the harness's cancel or its new session meets the closed
+    // agent, the user reads the real reason.
+    let s = Setup::new();
+    let program = s.agent(&format!("{}print {}\n", up_to_the_prompt(), empty_reply(2)));
+
+    let outcome = acp(&program, Role::Developer)
+        .run(&s.job(Role::Developer))
+        .await;
+
+    assert!(
+        matches!(&outcome.end, RunEnd::Failed(m) if m.contains("Response remained empty")),
+        "{:?}",
+        outcome.end
+    );
+}
+
+#[tokio::test]
+async fn a_fresh_session_that_does_not_open_is_no_sign_in_problem() {
+    let s = Setup::new();
+    let program = s.agent(&format!(
+        "{}print {}\nread-line\nread-line\n\
+         print {{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{{\"code\":-32000,\"message\":\"too many sessions\"}}}}\n",
+        up_to_the_prompt(),
+        empty_reply(2),
+    ));
+
+    let outcome = acp(&program, Role::Developer)
+        .run(&s.job(Role::Developer))
+        .await;
+
+    let RunEnd::Failed(message) = &outcome.end else {
+        panic!("{:?}\n{}", outcome.end, outcome.log);
+    };
+    assert!(message.contains("Response remained empty"), "{message}");
+    assert!(message.contains("too many sessions"), "{message}");
+    assert!(!message.contains("sign"), "{message}");
+}
+
+#[tokio::test]
+async fn a_refusal_before_the_empty_reply_is_repeated_in_the_fresh_session() {
+    // The empty reply answers the go-on prompt after a refused `ls`.
+    let s = Setup::new();
+    let program = s.agent(&format!(
+        "{}print {ASK_LS}\nread-line\nprint {}\n\
+         read-line\nprint {ASK_LS}\nread-line\nprint {}\n\
+         read-line\nread-line\nprint {}\nsave-line {{saved}}/fresh.json\nprint {}\n",
+        up_to_the_prompt(),
+        ended(2, "cancelled"),
+        empty_reply(3),
+        second_session(4),
+        ended(5, "end_turn"),
+    ));
+
+    let outcome = acp(&program, Role::Architect)
+        .run(&s.job(Role::Architect))
+        .await;
+
+    assert_eq!(outcome.end, RunEnd::Succeeded, "{}", outcome.log);
+    let fresh = s.read_json("fresh.json");
+    assert_eq!(fresh["id"], 5);
+    let text = fresh["params"]["prompt"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with("Design a parser"), "{text}");
+    assert!(
+        text.contains("- `ls -la`: this role runs no commands"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn another_internal_error_fails_the_role_at_once() {
+    let s = Setup::new();
+    let program = s.agent(&format!(
+        "{}print {{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{{\"code\":-32603,\"message\":\"Internal error: database is locked\"}}}}\n",
+        up_to_the_prompt(),
+    ));
+
+    let outcome = acp(&program, Role::Developer)
+        .run(&s.job(Role::Developer))
+        .await;
+
+    assert!(
+        matches!(&outcome.end, RunEnd::Failed(m) if m.contains("database is locked")),
+        "{:?}",
+        outcome.end
+    );
+    assert!(!outcome.log.contains("fresh session"), "{}", outcome.log);
+}
+
+/// A fake that answers the first prompt with the empty reply, opens the
+/// fresh session and then works on far longer than any test waits.
+fn stalls_in_the_fresh_session(s: &Setup) -> std::path::PathBuf {
+    s.agent(&format!(
+        "{}print {}\nread-line\nread-line\nprint {}\n\
+         save-line {{saved}}/fresh.json\nsleep 60\n",
+        up_to_the_prompt(),
+        empty_reply(2),
+        second_session(3),
+    ))
+}
+
+#[tokio::test]
+async fn stop_now_during_the_fresh_session_stops_the_agent() {
+    let s = Setup::new();
+    let program = stalls_in_the_fresh_session(&s);
+    let job = s.job(Role::Developer);
+    let stop = job.stop.clone();
+    let fresh = s.saved("fresh.json");
+    // «Stop now» once the fresh prompt has arrived, however slow the machine.
+    tokio::spawn(async move {
+        while !fresh.exists() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        stop.stop_now();
+    });
+
+    let started = std::time::Instant::now();
+    let outcome = acp(&program, Role::Developer).run(&job).await;
+
+    assert_eq!(outcome.end, RunEnd::StoppedByUser, "{}", outcome.log);
+    assert_eq!(s.read_json("fresh.json")["id"], 4);
+    assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+#[tokio::test]
+async fn the_time_limit_holds_during_the_fresh_session() {
+    let s = Setup::new();
+    let program = stalls_in_the_fresh_session(&s);
+    // Long enough for the fake to reach the fresh session on a slow machine.
+    let settings = settings_with_timeout(Role::Developer, Duration::from_secs(8));
+
+    let started = std::time::Instant::now();
+    let outcome = acp_with(&program, settings)
+        .run(&s.job(Role::Developer))
+        .await;
+
+    assert!(
+        matches!(outcome.end, RunEnd::TimedOut(_)),
+        "{:?}",
+        outcome.end
+    );
+    assert_eq!(s.read_json("fresh.json")["id"], 4);
+    assert!(started.elapsed() < Duration::from_secs(20));
 }

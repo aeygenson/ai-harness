@@ -11,17 +11,26 @@ use serde_json::{json, Value};
 /// changes; an agent that answers with another one cannot be used.
 pub(super) const PROTOCOL_VERSION: u64 = 1;
 
-/// The ids of the harness's three requests, sent in this order. Fixed
-/// numbers keep the conversation easy to follow in the log and in tests.
+/// The ids of the harness's first two requests, sent in this order; the
+/// prompts and any later session take the next numbers (the first prompt is
+/// 2). Counting up keeps the conversation easy to follow in the log and tests.
 pub(super) const INITIALIZE_ID: u64 = 0;
 /// See [`INITIALIZE_ID`].
 pub(super) const NEW_SESSION_ID: u64 = 1;
-/// See [`INITIALIZE_ID`]. Follow-up prompts after a refusal take the next numbers.
-pub(super) const PROMPT_ID: u64 = 2;
 
 /// JSON-RPC's code for "the method does not exist" (also used for methods
 /// the harness does not offer, such as reading files for the agent).
 const METHOD_NOT_FOUND: i64 = -32601;
+
+/// JSON-RPC's code for "internal error": an agent uses it for many different
+/// failures, so the code alone never decides what the harness does.
+const INTERNAL_ERROR: i64 = -32603;
+
+/// How `OpenCode` names, in the error's `data.errorName`, a turn its model
+/// answered with nothing at all: no text and no tool call, also after
+/// `OpenCode` itself asked the model twice to go on. The message text is not
+/// used: it may echo what a tool or the model printed.
+const EMPTY_RESPONSE_NAME: &str = "empty-response";
 
 /// A request of the harness, as one line.
 fn request(id: u64, method: &str, params: &Value) -> String {
@@ -42,12 +51,12 @@ pub(super) fn initialize() -> String {
     request(INITIALIZE_ID, "initialize", &params)
 }
 
-/// `session/new` in `cwd` with the role's MCP servers. The servers' secrets
-/// go only into this message on the agent's input, never on its command line.
-pub(super) fn new_session(cwd: &Path, servers: &[McpServer]) -> String {
+/// `session/new` number `id` in `cwd` with the role's MCP servers. The servers'
+/// secrets go only into this message on the agent's input, never on its command line.
+pub(super) fn new_session(id: u64, cwd: &Path, servers: &[McpServer]) -> String {
     let servers: Vec<Value> = servers.iter().map(server).collect();
     let params = json!({ "cwd": cwd.to_string_lossy(), "mcpServers": servers });
-    request(NEW_SESSION_ID, "session/new", &params)
+    request(id, "session/new", &params)
 }
 
 /// One MCP server in the protocol's form: a program, its arguments and its
@@ -75,6 +84,13 @@ pub(super) fn prompt(id: u64, session_id: &str, text: &str) -> String {
     request(id, "session/prompt", &params)
 }
 
+/// `session/cancel` for `session_id`: a notification (no id, no answer)
+/// that calls off whatever the agent still does in that session.
+pub(super) fn cancel(session_id: &str) -> String {
+    json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session_id } })
+        .to_string()
+}
+
 /// The harness's answer to a request of the agent.
 pub(super) fn answer(id: &Value, result: &Value) -> String {
     json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string()
@@ -90,15 +106,40 @@ pub(super) fn not_offered(id: &Value, method: &str) -> String {
     .to_string()
 }
 
+/// An error the agent answered a request with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct AgentError {
+    /// The error's message, for the user.
+    pub message: String,
+    /// The agent's model answered with nothing (see [`EMPTY_RESPONSE_NAME`]):
+    /// the only error after which the harness tries a fresh session.
+    pub empty_reply: bool,
+}
+
+impl AgentError {
+    /// Reads a JSON-RPC error object.
+    fn from_json(error: &Value) -> Self {
+        let code = error.get("code").and_then(Value::as_i64);
+        let name = error.pointer("/data/errorName").and_then(Value::as_str);
+        // Narrow on purpose: an internal error for any other reason (a crash,
+        // a bad request) must stay a failure, not start a fresh session.
+        let empty_reply = code == Some(INTERNAL_ERROR) && name == Some(EMPTY_RESPONSE_NAME);
+        Self {
+            message: error_text(error),
+            empty_reply,
+        }
+    }
+}
+
 /// One line the agent printed, sorted by what it is.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Message {
-    /// The answer to the harness's request `id`: its result or its error text.
+    /// The answer to the harness's request `id`: its result or its error.
     Answer {
         /// The id of the harness's request.
         id: u64,
-        /// The result, or the error's message.
-        result: Result<Value, String>,
+        /// The result, or the error.
+        result: Result<Value, AgentError>,
     },
     /// A request of the agent that the harness must answer.
     Request {
@@ -139,7 +180,7 @@ pub(super) fn read(line: &str) -> Message {
         return Message::Other;
     };
     let result = match (value.get("result"), value.get("error")) {
-        (_, Some(error)) => Err(error_text(error)),
+        (_, Some(error)) => Err(AgentError::from_json(error)),
         (Some(result), None) => Ok(result.clone()),
         (None, None) => Ok(Value::Null),
     };
@@ -164,11 +205,11 @@ mod tests {
 
     #[test]
     fn requests_are_one_line_of_json_rpc() {
-        let line = prompt(PROMPT_ID, "s1", "Design a parser\nwith tests");
+        let line = prompt(2, "s1", "Design a parser\nwith tests");
 
         assert!(!line.contains('\n'));
         let value: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(value["id"], PROMPT_ID);
+        assert_eq!(value["id"], 2);
         assert_eq!(value["method"], "session/prompt");
         assert_eq!(value["params"]["sessionId"], "s1");
         assert_eq!(
@@ -189,8 +230,10 @@ mod tests {
             env: BTreeMap::from([("KEY".to_string(), Secret::new("k-1"))]),
         }];
 
-        let value: Value = serde_json::from_str(&new_session(Path::new("/p"), &servers)).unwrap();
+        let line = new_session(NEW_SESSION_ID, Path::new("/p"), &servers);
+        let value: Value = serde_json::from_str(&line).unwrap();
 
+        assert_eq!(value["id"], NEW_SESSION_ID);
         assert_eq!(value["params"]["cwd"], "/p");
         let server = &value["params"]["mcpServers"][0];
         assert_eq!(server["name"], "context7");
@@ -211,7 +254,10 @@ mod tests {
             read(r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"no key"}}"#),
             Message::Answer {
                 id: 1,
-                result: Err("no key".into()),
+                result: Err(AgentError {
+                    message: "no key".into(),
+                    empty_reply: false,
+                }),
             }
         );
         assert!(matches!(
@@ -227,6 +273,48 @@ mod tests {
             read(r#"{"jsonrpc":"2.0","id":"2","result":{}}"#),
             Message::Answer { id: 2, .. }
         ));
+    }
+
+    /// The error of an answer to request 2, from the line `line`.
+    fn error_of(line: &str) -> AgentError {
+        match read(line) {
+            Message::Answer {
+                result: Err(error), ..
+            } => error,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn only_the_empty_reply_error_counts_as_an_empty_reply() {
+        // The line OpenCode 2.6.6 printed in the live runs.
+        let opencode = error_of(
+            r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Internal error: Response remained empty after two continuations","data":{"service":"session","errorName":"empty-response"}}}"#,
+        );
+        let without_data = error_of(
+            r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Internal error: Response remained empty after two continuations"}}"#,
+        );
+        let other_internal = error_of(
+            r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Internal error: database is locked","data":{"errorName":"db"}}}"#,
+        );
+        let other_code = error_of(
+            r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Response remained empty","data":{"errorName":"empty-response"}}}"#,
+        );
+
+        assert!(opencode.empty_reply);
+        assert!(opencode.message.contains("Response remained empty"));
+        assert!(!without_data.empty_reply);
+        let other_name_same_text = error_of(
+            r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Response remained empty","data":{"errorName":"provider"}}}"#,
+        );
+        let text_only_in_data = error_of(
+            r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"data":{"output":"Response remained empty"}}}"#,
+        );
+
+        assert!(!other_internal.empty_reply);
+        assert!(!other_code.empty_reply);
+        assert!(!other_name_same_text.empty_reply);
+        assert!(!text_only_in_data.empty_reply);
     }
 
     #[test]
