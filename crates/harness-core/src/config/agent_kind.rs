@@ -26,6 +26,8 @@ pub enum AgentKind {
     DshNvidia,
     /// Cursor CLI (`agent`, earlier `cursor-agent`).
     Cursor,
+    /// Meta's Muse Code (`muse`).
+    Muse,
     /// Google's Gemini CLI, run through the Agent Client Protocol (`gemini --acp`).
     Gemini,
     /// Any agent that speaks the Agent Client Protocol, started with the
@@ -35,7 +37,7 @@ pub enum AgentKind {
 
 impl AgentKind {
     /// Every agent, in the order the screens list them.
-    pub const ALL: [AgentKind; 8] = [
+    pub const ALL: [AgentKind; 9] = [
         AgentKind::Claude,
         AgentKind::Codex,
         AgentKind::Antigravity,
@@ -43,6 +45,7 @@ impl AgentKind {
         AgentKind::Dsh,
         AgentKind::DshNvidia,
         AgentKind::Cursor,
+        AgentKind::Muse,
         AgentKind::Acp,
     ];
 
@@ -55,6 +58,7 @@ impl AgentKind {
             AgentKind::Dsh => "dsh",
             AgentKind::DshNvidia => "dsh+nvidia",
             AgentKind::Cursor => "cursor",
+            AgentKind::Muse => "muse",
             AgentKind::Gemini => "gemini",
             AgentKind::Acp => "acp",
         }
@@ -70,6 +74,7 @@ impl AgentKind {
             | AgentKind::Codex
             | AgentKind::Antigravity
             | AgentKind::Cursor
+            | AgentKind::Muse
             | AgentKind::Gemini
             | AgentKind::Acp => self.as_str(),
         }
@@ -90,6 +95,7 @@ impl AgentKind {
             | AgentKind::Dsh
             | AgentKind::DshNvidia
             | AgentKind::Cursor
+            | AgentKind::Muse
             | AgentKind::Acp => true,
         }
     }
@@ -102,6 +108,7 @@ impl AgentKind {
             | AgentKind::Dsh
             | AgentKind::DshNvidia
             | AgentKind::Cursor
+            | AgentKind::Muse
             | AgentKind::Gemini
             | AgentKind::Acp => false,
         }
@@ -128,7 +135,7 @@ pub enum UnknownAgent {
     /// Any other text that is not an agent name.
     #[error(
         "{0:?} is not an agent; use \"claude\", \"codex\", \"antigravity\", \
-         \"dsh\", \"dsh+nvidia\", \"cursor\" or \"acp\""
+         \"dsh\", \"dsh+nvidia\", \"cursor\", \"muse\" or \"acp\""
     )]
     Other(String),
 }
@@ -145,6 +152,7 @@ impl FromStr for AgentKind {
             "dsh" => Ok(AgentKind::Dsh),
             "dsh+nvidia" => Ok(AgentKind::DshNvidia),
             "cursor" => Ok(AgentKind::Cursor),
+            "muse" => Ok(AgentKind::Muse),
             "gemini" => Ok(AgentKind::Gemini),
             "acp" => Ok(AgentKind::Acp),
             "codex+deepseek" => Err(UnknownAgent::Removed),

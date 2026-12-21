@@ -16,7 +16,7 @@ Tester → Security → Architect (окончательная проверка) 
 работу назад. Каждая роль оставляет короткие заметки (`notes.md`) и `handoff.json`.
 
 **Главная идея: харнесс — дирижёр, а не музыкант.** ✅
-Роли выполняют **готовые консольные агенты**: Claude Code, OpenAI Codex CLI, Antigravity CLI, DeepSeek Harness, Cursor CLI, Gemini CLI и любой агент с протоколом ACP.
+Роли выполняют **готовые консольные агенты**: Claude Code, OpenAI Codex CLI, Antigravity CLI, DeepSeek Harness, Cursor CLI, Muse Code (Meta), Gemini CLI и любой агент с протоколом ACP.
 Они сами читают и меняют файлы, запускают `cargo test` и так далее. Мы не пишем своего
 агента. Наша программа:
 
@@ -339,6 +339,7 @@ MCP-серверы для каждой роли — раздел 5.5 (этап 6
 | `dsh` | DeepSeek Harness, собственный агент DeepSeek | тот же ключ API DeepSeek | раздел 5.4a |
 | `dsh+nvidia` | тот же DeepSeek Harness с моделями NVIDIA (build.nvidia.com) | бесплатный ключ API NVIDIA | раздел 5.4a |
 | `cursor` | Cursor CLI (`agent`, раньше `cursor-agent`) | подписка Cursor (у Лизы — рабочее место) | раздел 5.4b |
+| `muse` | Muse Code от Meta (`muse`) | подписка Muse ($5–200 в месяц) | раздел 5.4d |
 | `gemini` | Gemini CLI (`gemini --acp`), скрыт с экранов | Google больше не обслуживает личный вход | раздел 5.4c |
 | `acp` | любой агент с протоколом ACP, команда в `[acp]` | как у самого агента | раздел 5.4c |
 | `mock` | заранее записанный «агент» | бесплатно | для тестов всего цикла без интернета |
@@ -408,6 +409,7 @@ MCP-серверы для каждой роли — раздел 5.5 (этап 6
 | DeepSeek Harness | просто ключ API | `harness login deepseek` → `~/.harness/credentials/deepseek/`; перед ролью ключ кладётся в `.credentials.yaml` временной `DSH_HOME` (права 600), не в окружение |
 | DeepSeek Harness + NVIDIA | просто ключ API | `harness login nvidia` → `~/.harness/credentials/nvidia/`; дальше так же, как у DeepSeek |
 | Cursor CLI | хранит сам Cursor после `agent login` (на macOS, вероятно, в Keychain) | ничего не передаётся: роль запускается с настоящим `HOME`, вход Cursor находит сам. Харнесс только отмечает в `~/.harness/credentials/cursor/signed-in`, что вход был |
+| Muse Code | хранит сам Muse после `muse login` (где именно, Meta не пишет) | ничего не передаётся: роль запускается с настоящим `HOME`, но `XDG_CONFIG_HOME` — временная папка (см. 5.4d). Харнесс только отмечает в `~/.harness/credentials/muse/signed-in`, что вход был |
 | Gemini CLI | `~/.gemini/oauth_creds.json` (вход Google, `oauth-personal`) | `harness login gemini` запускает `gemini` с `HOME` = `~/.harness/credentials/gemini`; перед ролью во временный `HOME` копируются только файлы входа и наш `settings.json` |
 | агент ACP (`acp`) | как у самого агента | ничего не передаётся: роль запускается с настоящим `HOME`, вход агент находит сам |
 
@@ -537,7 +539,7 @@ npx — установщик харнесса, на macOS Homebrew, на Windows
 которые читающей роли нельзя (запрет сильнее разрешения). `extra_commands` бывают
 только у роли, которая запускает проверки (Security): Architect остаётся без команд,
 Developer и Tester и так запускают любые. Действует только в Claude Code, который
-разрешает команды по одной; Codex, Antigravity, Cursor, dsh и ACP-агенты запрещают лишь опасные
+разрешает команды по одной; Codex, Antigravity, Cursor, Muse, dsh и ACP-агенты запрещают лишь опасные
 команды и так не мешают таким проверкам. Агенту-ретроспективе (он работает с правами
 Security) `extra_commands` не даются.
 
@@ -730,6 +732,29 @@ cursor.com закрыт, поэтому всё, что помечено «про
 | MCP | серверы роли — в `mcp.json` временной папки, их инструменты разрешены `Mcp(<имя>:*)`, флаг `--approve-mcps`. Проверить: читает ли Cursor `mcp.json` из `CURSOR_CONFIG_DIR` |
 | Вывод | события JSON по строкам; последнее `{"type":"result","is_error":false,"result":"..."}` — как у Claude Code. При ошибке события `result` может не быть, причина в stderr |
 | Модели | `agent models`, строки `id - Название`; уровня нет, он часть имени модели (`...-thinking`). Проверить формат |
+
+### 5.4d. Адаптер Muse Code (этап 1, живьём ещё не проверен)
+
+Muse Code — консольный агент Meta (программа `muse`, модели Muse Spark и Muse Wonder), на
+macOS, Linux и Windows (Windows с версии 1.4). Сделан по документации Meta
+(dev.meta.ai/docs/muse-code, декабрь 2026); из облака dev.meta.ai закрыт, поэтому всё,
+что помечено «проверить», проверяется первым живым прогоном на ноутбуке. ACP у самой Meta
+нет (`muse serve` говорит на своём протоколе), поэтому адаптер свой, через `muse exec`.
+
+| Что | Как |
+|-----|-----|
+| Запуск | `muse exec --json --workspace <проект> --approval-mode never --disable-request-user-input --sandbox-network restricted\|unrestricted --contributor-mode off --no-foreign-personal-context --no-session-log [--model m] [--reasoning-effort e] --prompt-file <файл>`; промпт — в файле во временной папке, стандартный ввод пустой |
+| Окружение | `env_clear()` и короткий список, плюс `XDG_CONFIG_HOME`. `META_API_KEY` из оболочки до агента не доходит, поэтому платит подписка, а не ключ |
+| Папка настроек | `XDG_CONFIG_HOME` — закрытая папка в `~/.harness/tmp/` (не в системной временной папке: туда песочница Muse разрешает писать командам), удаляется после роли. В ней только наш `muse/settings.json` и промпт, личные настройки и MCP Лизы роль не видит. Переменную видят и все программы роли: `gh` не находит своего входа (хорошо), git не видит `~/.config/git/config` (`~/.gitconfig` видит), MCP-серверы, которые хранят вход в `~/.config`, его не найдут. Проверить: что вход Muse при этом не теряется (и что Muse на macOS и Windows читает `XDG_CONFIG_HOME`; если на Windows нет, роль увидит личные настройки Лизы) |
+| Вход | `harness login muse` (кнопка «Войти» на вкладке «Агенты») запускает `muse login` в браузере, потом `muse usage` так, как запускается роль: пустое окружение и наша папка настроек (отдельной команды «статус» у Muse нет, `usage` не тратит запрос). Если роль входа не увидит (вход лежит в `~/.config/muse` или есть только `META_API_KEY` в оболочке), вход не засчитывается и об этом сказано. Ключ хранит сам Muse; харнесс его не видит и агенту не передаёт |
+| Права роли | без окна некому одобрять, поэтому `--approval-mode never`, а держит роль песочница Muse: команды пишут только в проект и временную папку, `.git`, `.muse` и `.agents` в проекте только для чтения (значит, коммит не пройдёт), на macOS Seatbelt, на Linux bubblewrap (без работающего `bwrap` Muse не запустит ни одной команды). Роли без сети — `--sandbox-network restricted`, с сетью — `unrestricted`. `git push` пишет в `.git` только после отправки, поэтому git сам отказывает в любом push: `GIT_CONFIG_COUNT` с `url.harness-refused-push://.pushInsteadOf` для `https://`, `http://`, `ssh://`, `git://`, `git@`, `file://` (fetch не затронут). Отдельного списка запрещённых команд, как у Cursor, нет (формат правил Muse не описан), поэтому Architect и Security могут запускать любые команды внутри песочницы: папки ролей проверяет `git status` из раздела 6. Проверить: что значит `restricted` (совсем без сети или список разрешённых), касается ли он MCP-серверов, и работает ли bubblewrap на Kubuntu 24.04+ (AppArmor там ограничивает user namespaces); не создаёт ли Muse пустые файлы-заглушки в проекте, как Claude Code |
+| Обучение на коде | `--contributor-mode off` всегда: у подписчиков Muse он включён по умолчанию, и тогда Meta может учить модели на коде проекта |
+| Чужие настройки | `--no-foreign-personal-context`: иначе Muse подтягивает личные навыки Claude Code Лизы. `--trust-workspace` не передаётся: хуки и навыки проекта не грузятся |
+| Настройки проекта | Muse читает хуки проекта (команды, которые он запускает сам) из `.muse/`; папка добавлена в «никому нельзя», `.agents` там уже была |
+| MCP | серверы роли — в `mcp_servers` нашего `settings.json` (`transport: "stdio"`, `command`, `args`, `env`). Проверить формат живьём |
+| Вывод | события JSON по строкам: `{"payload_type": …, "payload": …}`. Успех — код 0 и событие `run.terminal.completed` (его `text` — последний ответ). `run.usage` со `allowance.window` или `allowance.weekly` и `used_percent` ≥ 100 у неудачного запуска — лимит подписки, задача на паузу. Иначе причина — `text` или последняя строка stderr |
+| Модели | см. раздел 10 (вкладка «Роли»): списка у `muse` нет, он записан в адаптере. Уровень проверяется до запуска: только minimal…max (`none` модели Meta не берут, `ultra` Muse сам понижает), иначе ошибка с подсказкой |
+| Ещё проверить | поле `terminal` в `run.terminal.completed` (сейчас успех — код 0 и само событие) и что `used_percent` идёт от 0 до 100 |
 
 ### 5.4c. Любой агент ACP и Gemini CLI (этап 1)
 
@@ -2132,6 +2157,8 @@ DeepSeek Harness — `reasoningEffort` в его файле настроек (`o
 - Antigravity — `agy models`; уровень у него часть имени модели
   (`gemini-3.8-flash-high`);
 - Cursor — `agent models`; уровень тоже часть имени модели;
+- Muse Code — команды-списка нет, список записан в адаптере (`muse-spark-1.2` по
+  умолчанию, `muse-spark-1.3`, `muse-wonder-1.0`) с уровнями minimal…max, по умолчанию high;
 - Gemini — `gemini --list-models` (вход не нужен); у `acp` списка нет.
 
 Ответы хранятся в `~/.harness/models/<агент>.json` (модуль

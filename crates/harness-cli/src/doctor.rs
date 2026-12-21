@@ -170,7 +170,10 @@ fn purpose(tool: Tool) -> &'static str {
         Tool::Node => "Codex CLI, DeepSeek Harness (22.19 or newer) and MCP servers need it",
         Tool::Npx => "most MCP servers are started with npx, which comes with Node.js",
         Tool::Curl => "the MCP registry, model lists and web MCP servers use it",
-        Tool::Bubblewrap => "without it the commands Claude Code runs can see its login",
+        Tool::Bubblewrap => {
+            "without it the commands Claude Code runs can see its login, \
+             and Muse Code runs no commands at all"
+        }
         Tool::Zed => "files open in another editor instead",
         Tool::GitHubCli => {
             "only projects on GitHub need it, to push task branches and open pull requests"

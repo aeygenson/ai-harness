@@ -61,6 +61,7 @@ task is with, for example after it failed twice) are the person's: make them onl
 to decide, and pass their own words to finish_task. Pass seen_steps and seen_stage from task_status, so a \
 decision never lands on a task that has moved on. Agents a role can use (read_settings shows \
 which role has which): claude, codex, antigravity (Google's models), dsh, dsh+nvidia, cursor, \
+muse (Meta's Muse Code), \
 and acp: any agent that speaks the Agent Client Protocol, such as OpenCode, started with the \
 command in [acp] of harness.toml (for example command = \"opencode\", args = [\"acp\"]); it \
 uses its own login and model. A role can have its own ACP profile in [acp.roles.<role>]: its own \

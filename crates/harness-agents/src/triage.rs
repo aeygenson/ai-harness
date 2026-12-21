@@ -69,6 +69,7 @@ fn find_program(agent: AgentKind, find: Finder) -> Option<PathBuf> {
         | AgentKind::Gemini
         | AgentKind::Dsh
         | AgentKind::DshNvidia
+        | AgentKind::Muse
         | AgentKind::Acp => None,
     }
 }

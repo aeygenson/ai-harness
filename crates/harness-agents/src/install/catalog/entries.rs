@@ -2,48 +2,7 @@
 
 use harness_core::config::AgentKind;
 
-/// A command for Linux and macOS, and one for Windows. `None`: the maker's
-/// site says how.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Commands {
-    /// The command for Linux and macOS.
-    pub unix: Option<&'static str>,
-    /// The command for Windows.
-    pub windows: Option<&'static str>,
-}
-
-impl Commands {
-    const NONE: Self = Self {
-        unix: None,
-        windows: None,
-    };
-
-    /// The same command everywhere, such as `npm install -g …`.
-    const fn both(command: &'static str) -> Self {
-        Self {
-            unix: Some(command),
-            windows: Some(command),
-        }
-    }
-
-    /// The command for this computer's system. On Linux `npm install -g`
-    /// installs into `~/.local`, which needs no `sudo`.
-    pub fn here(&self) -> Option<String> {
-        let command = harness_platform::program::on_this_system(self.unix, self.windows)?;
-        Some(for_npm(
-            command,
-            harness_platform::program::npm_user_prefix(),
-        ))
-    }
-}
-
-/// `npm install -g …` with `--prefix "<prefix>"` when there is one.
-pub(super) fn for_npm(command: &str, prefix: Option<&str>) -> String {
-    match (command.strip_prefix("npm install -g "), prefix) {
-        (Some(rest), Some(prefix)) => format!("npm install -g --prefix \"{prefix}\" {rest}"),
-        _ => command.to_string(),
-    }
-}
+pub use super::commands::Commands;
 
 /// One agent of the catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +66,11 @@ pub(super) const AGY_INSTALL: Commands = Commands {
 pub(super) const CURSOR_INSTALL: Commands = Commands {
     unix: Some("curl https://cursor.com/install -fsS | bash"),
     windows: Some("irm 'https://cursor.com/install?win32=true' | iex"),
+};
+/// Meta's own scripts; the installed `muse` then updates itself.
+pub(super) const MUSE_INSTALL: Commands = Commands {
+    unix: Some("curl -fsSL https://dev.meta.ai/install.sh | bash"),
+    windows: Some("irm https://dev.meta.ai/install.ps1 | iex"),
 };
 pub(super) const GROK_INSTALL: Commands = Commands {
     unix: Some("curl -fsSL https://x.ai/cli/install.sh | bash"),
@@ -218,6 +182,19 @@ pub const CATALOG: &[Entry] = &[
         update: CURSOR_INSTALL,
         remove: Commands::NONE,
         site: "https://cursor.com/docs/cli/overview",
+    },
+    Entry {
+        id: "muse",
+        name: "Muse Code",
+        vendor: "Meta",
+        programs: &[crate::adapters::muse::PROGRAM],
+        inside: None,
+        plan: "Muse subscription $5–200 / month",
+        min_version: None,
+        install: MUSE_INSTALL,
+        update: MUSE_INSTALL,
+        remove: Commands::NONE,
+        site: "https://dev.meta.ai/docs/muse-code",
     },
     // Not one program: any agent that speaks ACP, named on the Roles tab.
     Entry {

@@ -11,3 +11,4 @@ pub mod cursor;
 pub mod dsh;
 pub mod gemini;
 pub mod mock;
+pub mod muse;

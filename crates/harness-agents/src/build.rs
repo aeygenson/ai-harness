@@ -16,7 +16,7 @@ use crate::adapters::dsh::Provider;
 use crate::install::catalog;
 use crate::install::credentials::{self, Secret};
 use crate::role_settings::RoleSettings;
-use crate::{Acp, Antigravity, AnyAgent, ClaudeCode, Codex, Cursor, Dsh, Gemini, Team};
+use crate::{Acp, Antigravity, AnyAgent, ClaudeCode, Codex, Cursor, Dsh, Gemini, Muse, Team};
 
 /// Why an agent cannot be built, in words for the user: a missing login or a
 /// broken setting.
@@ -138,6 +138,11 @@ pub fn build_agent(
             cursor_login(&dir)?;
             Ok(AnyAgent::Cursor(Cursor::new(settings)))
         }
+        AgentKind::Muse => {
+            check_muse_effort(choice)?;
+            muse_login(&dir)?;
+            Ok(AnyAgent::Muse(Muse::new(settings)))
+        }
         AgentKind::Gemini => Ok(AnyAgent::Gemini(Gemini::new(gemini_login(&dir)?, settings))),
         AgentKind::Acp => {
             let Some(acp) = &config.acp else {
@@ -229,6 +234,31 @@ fn cursor_login(dir: &Path) -> Result<(), BuildError> {
         Err(problem(
             "not signed in to Cursor; sign in on the Agents tab first",
         ))
+    }
+}
+
+/// Did the user sign in to Muse Code on the Agents tab? Muse keeps the login itself.
+fn muse_login(dir: &Path) -> Result<(), BuildError> {
+    if credentials::has_login(dir, AgentKind::Muse) {
+        Ok(())
+    } else {
+        Err(problem(
+            "not signed in to Muse Code; sign in on the Agents tab first",
+        ))
+    }
+}
+
+/// Muse Code takes only its own effort words (`none` and `ultra` are left
+/// out, see the adapter); anything else is refused before it runs.
+fn check_muse_effort(choice: &AgentChoice) -> Result<(), BuildError> {
+    use crate::adapters::muse::EFFORTS;
+    match choice.effort {
+        Some(effort) if !EFFORTS.contains(&effort) => Err(problem(format!(
+            "{} uses muse with effort {effort:?}; use one of {}",
+            choice.who,
+            EFFORTS.join(", ")
+        ))),
+        _ => Ok(()),
     }
 }
 
@@ -329,5 +359,20 @@ mod tests {
             ..choice(AgentKind::DshNvidia, "")
         };
         check_dsh_effort(&no_level, Provider::Nvidia).unwrap();
+    }
+
+    #[test]
+    fn muse_takes_only_its_own_levels() {
+        check_muse_effort(&choice(AgentKind::Muse, "xhigh")).unwrap();
+        // Left behind by another agent, or a level Muse does not use as chosen.
+        for effort in ["none", "ultra", "off"] {
+            let error = check_muse_effort(&choice(AgentKind::Muse, effort)).unwrap_err();
+            assert!(error.0.contains("Tester uses muse"), "{error}");
+        }
+        let no_level = AgentChoice {
+            effort: None,
+            ..choice(AgentKind::Muse, "")
+        };
+        check_muse_effort(&no_level).unwrap();
     }
 }

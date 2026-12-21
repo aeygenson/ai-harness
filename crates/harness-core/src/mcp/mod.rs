@@ -286,6 +286,7 @@ pub fn agent_runs(agent: AgentKind, _server: &crate::config::McpConfig) -> bool 
         | AgentKind::Dsh
         | AgentKind::DshNvidia
         | AgentKind::Cursor
+        | AgentKind::Muse
         | AgentKind::Gemini
         | AgentKind::Acp => true,
     }
