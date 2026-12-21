@@ -7,6 +7,7 @@
 //! the harness was checked with. The install and update commands are the
 //! makers' own; [`run_command`] runs one after the user has seen and confirmed it.
 
+mod commands;
 mod entries;
 mod install;
 mod status;
@@ -168,7 +169,7 @@ pub fn older(version: &str, min: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::entries::for_npm;
+    use super::commands::for_npm;
     use super::*;
 
     #[test]

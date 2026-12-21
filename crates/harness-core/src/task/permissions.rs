@@ -29,6 +29,8 @@ const ALWAYS_FORBIDDEN: &[&str] = &[
     ".cursor",
     // Cursor's older file of project rules.
     ".cursorrules",
+    // Muse Code reads project hooks (commands it runs by itself) and settings from here.
+    ".muse",
     "CLAUDE.md",
     "AGENTS.md",
     // Antigravity CLI reads it as project instructions.
@@ -238,6 +240,8 @@ mod tests {
         assert!(is_protected("pkg/Claude.md"));
         assert!(is_protected("sub\\.claude\\settings.json"));
         assert!(is_protected("../outside.txt"));
+        // Muse Code runs the commands of a project's `.muse/hooks.json` by itself.
+        assert!(is_protected(".muse/hooks.json"));
         assert!(!is_protected("src/main.rs"));
         assert!(!is_protected("docs/claude-notes.md"));
     }

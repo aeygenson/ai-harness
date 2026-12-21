@@ -21,10 +21,11 @@ pub(crate) fn login(agent: &str) -> Result<()> {
         "nvidia" => login_api_key(&dir, &NVIDIA),
         "antigravity" => login_antigravity(&dir),
         "cursor" => login_cursor(&dir, &harness_agents::adapters::cursor::program()),
+        "muse" => login_muse(&dir, Path::new(harness_agents::adapters::muse::PROGRAM)),
         "gemini" => login_gemini(&dir, Path::new("gemini")),
         other => bail!(
             "unknown agent {other:?}; use `claude`, `codex`, `deepseek`, `nvidia`, \
-             `antigravity`, `cursor` or `gemini`"
+             `antigravity`, `cursor`, `muse` or `gemini`"
         ),
     }
 }
@@ -235,29 +236,100 @@ fn login_gemini(dir: &Path, program: &Path) -> Result<()> {
     Ok(())
 }
 
+/// An agent that keeps its login itself (Cursor, Muse Code): the harness
+/// only runs its login command and notes that the user signed in.
+struct OwnLogin {
+    /// The product, as the user knows it.
+    product: &'static str,
+    /// The command's name in messages, such as `agent`.
+    command: &'static str,
+    /// The folder in `~/.harness/credentials/` and the note's file name.
+    folder: &'static str,
+    note: &'static str,
+}
+
+/// Runs `<program> <step>` in the user's terminal and fails when it fails.
+fn run_step(program: &Path, step: &str, own: &OwnLogin) -> Result<()> {
+    let status = std::process::Command::new(harness_platform::program::resolve(program))
+        .arg(step)
+        .status()
+        .with_context(|| {
+            format!(
+                "cannot start `{}`; is {} installed?",
+                own.command, own.product
+            )
+        })?;
+    if !status.success() {
+        bail!(
+            "`{} {step}` failed ({status}); nothing was saved",
+            own.command
+        );
+    }
+    Ok(())
+}
+
+/// Notes in `credentials/<folder>/` that the user signed in. The note
+/// holds no secret, so the Agents tab can show it.
+fn note_signed_in(dir: &Path, own: &OwnLogin) -> Result<()> {
+    let folder = dir.join(own.folder);
+    fs::create_dir_all(&folder)?;
+    fs::write(
+        folder.join(own.note),
+        format!(
+            "Signed in with `{} login`; {} keeps the login itself.\n",
+            own.command, own.product
+        ),
+    )?;
+    println!("Signed in to {}.", own.product);
+    Ok(())
+}
+
+const CURSOR: OwnLogin = OwnLogin {
+    product: "Cursor CLI",
+    command: "agent",
+    folder: "cursor",
+    note: credentials::CURSOR_SIGNED_IN,
+};
+
+const MUSE: OwnLogin = OwnLogin {
+    product: "Muse Code",
+    command: "muse",
+    folder: "muse",
+    note: credentials::MUSE_SIGNED_IN,
+};
+
 /// Runs Cursor's own `agent login` (in the browser), then `agent status` to
 /// check it. Cursor saves the login itself (on a Mac in the Keychain), so the
-/// harness never sees a key; it only notes in `credentials/cursor/` that the
-/// user signed in, so the Agents tab can show it.
+/// harness never sees a key.
 fn login_cursor(dir: &Path, program: &Path) -> Result<()> {
     println!("Starting `agent login`; finish the login in your browser.");
-    for step in ["login", "status"] {
-        let status = std::process::Command::new(harness_platform::program::resolve(program))
-            .arg(step)
-            .status()
-            .context("cannot start `agent`; is Cursor CLI installed?")?;
-        if !status.success() {
-            bail!("`agent {step}` failed ({status}); nothing was saved");
-        }
+    run_step(program, "login", &CURSOR)?;
+    run_step(program, "status", &CURSOR)?;
+    note_signed_in(dir, &CURSOR)
+}
+
+/// Runs Muse Code's own `muse login` (in the browser), then `muse usage` the
+/// way a role starts `muse`: with an empty environment (so a `META_API_KEY`
+/// in the shell does not count) and the harness's own config folder. Muse
+/// has no status command; `usage` needs a login and sends no prompt.
+fn login_muse(dir: &Path, program: &Path) -> Result<()> {
+    use harness_agents::adapters::muse;
+    println!("Starting `muse login`; finish the login in your browser.");
+    run_step(program, "login", &MUSE)?;
+    let parent = dir.parent().unwrap_or(dir).join("tmp");
+    let config = muse::config_folder(&parent, &[])?;
+    let output = muse::usage_command(program, config.path())
+        .output()
+        .context("cannot start `muse`; is Muse Code installed?")?;
+    if !output.status.success() {
+        bail!(
+            "`muse login` worked, but `muse usage` started like a role cannot see the \
+             login ({}): {}; nothing was saved",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
     }
-    let note = dir.join("cursor");
-    fs::create_dir_all(&note)?;
-    fs::write(
-        note.join(credentials::CURSOR_SIGNED_IN),
-        "Signed in with `agent login`; Cursor keeps the login itself.\n",
-    )?;
-    println!("Signed in to Cursor.");
-    Ok(())
+    note_signed_in(dir, &MUSE)
 }
 
 #[cfg(test)]
@@ -275,6 +347,24 @@ mod tests {
         let working = harness_fake::install(bin.path(), "agent", "print ok\n");
         login_cursor(creds.path(), &working).unwrap();
         assert!(credentials::has_login(creds.path(), AgentKind::Cursor));
+    }
+
+    #[test]
+    fn muse_counts_as_signed_in_only_after_login_and_usage_succeed() {
+        let creds = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let failing = harness_fake::install(bin.path(), "muse", "when-arg 1 usage exit 1\n");
+        assert!(login_muse(creds.path(), &failing).is_err());
+        assert!(!credentials::has_login(creds.path(), AgentKind::Muse));
+
+        // `usage` must run in the harness's own config folder, as a role does.
+        let working = harness_fake::install(
+            bin.path(),
+            "muse",
+            "when-arg 1 usage need-file ${XDG_CONFIG_HOME}/muse/settings.json else 1\n",
+        );
+        login_muse(creds.path(), &working).unwrap();
+        assert!(credentials::has_login(creds.path(), AgentKind::Muse));
     }
 
     #[test]

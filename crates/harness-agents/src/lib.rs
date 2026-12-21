@@ -1,6 +1,6 @@
 //! Agent adapters: how to run each console agent for one role.
-//! The mock, Claude Code, Codex CLI, Antigravity CLI, Gemini CLI, `DeepSeek` Harness, Cursor CLI
-//! and any agent that speaks the Agent Client Protocol.
+//! The mock, Claude Code, Codex CLI, Antigravity CLI, Gemini CLI, `DeepSeek` Harness, Cursor CLI,
+//! Muse Code and any agent that speaks the Agent Client Protocol.
 //!
 //! Layout: `adapters/` holds one file per agent, `mcp/` the MCP tools that run outside a
 //! role (check, OAuth sign-in, the web bridge, the registry), and `install/` the agent
@@ -31,4 +31,5 @@ pub use adapters::cursor::Cursor;
 pub use adapters::dsh::Dsh;
 pub use adapters::gemini::Gemini;
 pub use adapters::mock::{MockAgent, MockStep};
+pub use adapters::muse::Muse;
 pub use team::{AnyAgent, Team};

@@ -9,6 +9,8 @@
 //! - Codex: `codex debug models`;
 //! - Antigravity: `agy models`;
 //! - Cursor: `agent models`, with Cursor's own login and an empty config folder;
+//! - Muse Code: not asked, because `muse` has no command that lists its
+//!   models; the list written in the adapter is used;
 //! - Gemini CLI: `gemini --list-models` in a temporary `HOME` with the saved login;
 //! - an `acp` agent: not asked; the harness cannot choose its model;
 //! - `DeepSeek` Harness: `GET /models` of `DeepSeek`'s API with the saved key,
@@ -177,6 +179,7 @@ pub fn ask(
                 .arg("models");
             parse_cursor(&run(command, "", &[])?)
         }
+        AgentKind::Muse => muse_models(),
         AgentKind::Gemini => {
             let home = crate::adapters::gemini::prepare_home(&credentials_dir.join("gemini"))
                 .map_err(|e| e.to_string())?;
@@ -200,6 +203,23 @@ pub fn ask(
         fetched,
         models,
     })
+}
+
+/// Muse Code's models and levels, as written in the adapter; the first is
+/// Muse's own default.
+fn muse_models() -> Vec<Model> {
+    use crate::adapters::muse::{DEFAULT_EFFORT, EFFORTS, MODELS};
+    MODELS
+        .iter()
+        .enumerate()
+        .map(|(index, id)| Model {
+            id: (*id).to_string(),
+            name: None,
+            efforts: EFFORTS.iter().map(ToString::to_string).collect(),
+            default_effort: Some(DEFAULT_EFFORT.to_string()),
+            default: index == 0,
+        })
+        .collect()
 }
 
 /// Asks a dsh `provider`'s API for its models with `curl` (`GET /models`).
@@ -349,6 +369,17 @@ mod tests {
         assert_eq!(models[1].default_effort.as_deref(), Some("high"));
         assert_eq!(models[2].efforts, Vec::<String>::new());
         parse_claude("{\"type\":\"result\"}").unwrap_err();
+    }
+
+    #[test]
+    fn muse_gets_its_written_list_without_running_anything() {
+        let creds = tempfile::tempdir().unwrap();
+        let list = ask(AgentKind::Muse, creds.path(), &Programs::default()).unwrap();
+        assert_eq!(list.models[0].id, "muse-spark-1.2");
+        assert!(list.models[0].default);
+        assert!(list.models.iter().skip(1).all(|m| !m.default));
+        assert_eq!(list.models[1].default_effort.as_deref(), Some("high"));
+        assert!(!list.models[0].efforts.contains(&"none".to_string()));
     }
 
     #[test]

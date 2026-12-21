@@ -12,7 +12,7 @@
   <b>A conductor for a team of AI coding agents.</b><br>
   It leads a task through Architect, Developer, Tester and Security roles,<br>
   with the Architect checking the result against its own design,<br>
-  each played by a real console agent: Claude Code, Codex CLI, Antigravity CLI, DeepSeek Harness, Cursor CLI or any ACP agent<br>
+  each played by a real console agent: Claude Code, Codex CLI, Antigravity CLI, DeepSeek Harness, Cursor CLI, Muse Code or any ACP agent<br>
   (with DeepSeek's models or NVIDIA's free ones).
 </p>
 
@@ -107,7 +107,7 @@ next. The harness then **trusts, but verifies**:
 
 | | |
 |---|---|
-| **Six agents, one interface** | Claude Code, OpenAI Codex CLI, Google Antigravity CLI, DeepSeek Harness (with DeepSeek's API or NVIDIA's free models), Cursor CLI and any agent that speaks ACP (Agent Client Protocol, for example OpenCode: choose `acp` on the Roles tab and type its command, such as `opencode acp`), behind one Rust trait (plus a mock agent for tests). Choose an agent, model and effort level per role, per project. |
+| **Seven agents, one interface** | Claude Code, OpenAI Codex CLI, Google Antigravity CLI, DeepSeek Harness (with DeepSeek's API or NVIDIA's free models), Cursor CLI, Meta's Muse Code and any agent that speaks ACP (Agent Client Protocol, for example OpenCode: choose `acp` on the Roles tab and type its command, such as `opencode acp`), behind one Rust trait (plus a mock agent for tests). Choose an agent, model and effort level per role, per project. |
 | **Full-screen terminal UI** | `harness tui` (Ratatui) with tabs for Tasks, Roles, Skills, MCP, Plugins, Retro, Agents and Projects. Works with mouse and keyboard, in English and Russian, with five colour themes. One main window per computer, plus `harness tui --pin` windows pinned to one project each. |
 | **Skills** | Each role gets built-in instructions that work with any language or framework. Projects keep their own copies and add their own skills, shared by all agents. |
 | **MCP servers and plugins** | Give a role extra tools: MCP servers (local or on the web, with OAuth sign-in) and agent plugins from plugin catalogs. |
@@ -251,6 +251,6 @@ and checks keep it honest, and a person stays in charge of the decisions that ma
 
 ## Status
 
-Version 0.12.0. The core flow, six agents (Cursor CLI and the ACP agent are new and not yet tried live; Gemini CLI is hidden because Google no longer serves it with a personal login), the TUI, MCP, plugins, retrospectives and the
+Version 0.12.0. The core flow, seven agents (Cursor CLI, Muse Code and the ACP agent are new and not yet tried live; Gemini CLI is hidden because Google no longer serves it with a personal login), the TUI, MCP, plugins, retrospectives and the
 installers all work and are used on Linux. macOS and Windows pass CI; live testing on
 those systems is in progress.
