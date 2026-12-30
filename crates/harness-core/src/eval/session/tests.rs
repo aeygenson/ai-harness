@@ -63,6 +63,7 @@ fn record(label: &str, condition: Condition) -> RunRecord {
         valid: true,
         why: None,
         hard_failed: false,
+        tokens: None,
     }
 }
 

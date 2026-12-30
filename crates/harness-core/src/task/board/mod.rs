@@ -158,6 +158,11 @@ impl Board {
         self.facts = facts;
     }
 
+    /// Is there no fact on the board?
+    pub fn is_empty(&self) -> bool {
+        self.facts.is_empty()
+    }
+
     /// Applies one change, or says why it cannot be applied.
     fn apply(&mut self, change: &BoardChange, handoff: &Handoff) -> Result<(), &'static str> {
         if change.has_empty_text() {

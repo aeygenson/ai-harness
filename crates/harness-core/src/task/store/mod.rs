@@ -47,9 +47,9 @@ const TASK_FILE: &str = "task.md";
 const HANDOFF_FILE: &str = "handoff.json";
 const NOTES_FILE: &str = "notes.md";
 const INBOX_DIR: &str = "inbox";
-const LOG_FILE: &str = "agent.log";
-const FAILURES_DIR: &str = "failures";
-const STOPPED_DIR: &str = "stopped";
+pub(crate) const LOG_FILE: &str = "agent.log";
+pub(crate) const FAILURES_DIR: &str = "failures";
+pub(crate) const STOPPED_DIR: &str = "stopped";
 
 /// What can go wrong while saving or reading a task's files.
 #[derive(Debug, thiserror::Error)]

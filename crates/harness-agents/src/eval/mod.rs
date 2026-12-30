@@ -14,11 +14,13 @@ use std::fs;
 use std::path::Path;
 
 use harness_core::config::Config;
-use harness_core::eval::freeze;
+use harness_core::eval::plan::{Condition, Plan};
 use harness_core::eval::rule::Score;
 use harness_core::eval::session::{self, NextRun, RunFiles, Session};
 use harness_core::eval::state::RunRecord;
+use harness_core::eval::{board, freeze, EvalError};
 use harness_core::git::{Repo, HARNESS_DIR};
+use harness_core::retro::usage;
 use harness_core::skills::Skills;
 use harness_core::task::handoff::Handoff;
 use harness_core::task::manifest::{AgentFacts, MANIFEST_FILE};
@@ -132,6 +134,53 @@ fn role_team(
     }
 }
 
+/// Does a run under `condition` have the fact board? In an eval of the board
+/// the condition decides; in any other, `harness.toml` (`setting`).
+fn board_for(plan: &Plan, condition: Condition, setting: bool) -> bool {
+    if plan.compares_board() {
+        condition != Condition::D
+    } else {
+        setting
+    }
+}
+
+/// The tokens in an agent's `log`; `None` when it does not say.
+fn tokens_in(log: &str) -> Option<u64> {
+    usage::from_log(log).map(|used| used.input_tokens + used.output_tokens)
+}
+
+/// The tokens of each failed attempt of the task, `None` where a log does not say.
+fn failed_tokens(store: &TaskStore) -> Result<Vec<Option<u64>>, String> {
+    let logs = store.failure_logs().map_err(|e| e.to_string())?;
+    Ok(logs.iter().map(|(_, log)| tokens_in(log)).collect())
+}
+
+/// The tokens of one run: its step (`log`) and the attempts refused before
+/// it, those in `after` but not yet in `before`. The lists are sorted by file
+/// name, so only their sums are compared. `None` when one of them is unknown.
+fn run_tokens(log: &str, before: &[Option<u64>], after: &[Option<u64>]) -> Option<u64> {
+    let unknown = |all: &[Option<u64>]| all.iter().filter(|tokens| tokens.is_none()).count();
+    let sum = |all: &[Option<u64>]| all.iter().flatten().sum::<u64>();
+    if unknown(after) > unknown(before) {
+        return None;
+    }
+    Some(tokens_in(log)? + sum(after).saturating_sub(sum(before)))
+}
+
+/// The project at the start of the step, for one run, in the empty folder `into`.
+fn fresh_copy(
+    session: &Session,
+    project: &Path,
+    next: &NextRun,
+    into: &Path,
+) -> Result<Repo, EvalError> {
+    let copy = freeze::copy(&session.frozen, project, into)?;
+    if session.plan.compares_board() {
+        board::prepare(&copy, &session.plan.task, next.condition != Condition::D)?;
+    }
+    Ok(copy)
+}
+
 /// One run: a fresh copy, the role with the condition's skills, the
 /// probes, the leak audit and (for real runs) the judge.
 async fn one_run(
@@ -141,7 +190,7 @@ async fn one_run(
     agents: &Agents,
 ) -> Result<(RunRecord, Score, RunFiles), String> {
     let folder = tempfile::tempdir().map_err(|e| format!("no temporary folder: {e}"))?;
-    let copy = freeze::copy(&session.frozen, project, folder.path()).map_err(|e| e.to_string())?;
+    let copy = fresh_copy(session, project, next, folder.path()).map_err(|e| e.to_string())?;
     let base = copy
         .head()
         .map_err(|e| e.to_string())?
@@ -156,7 +205,8 @@ async fn one_run(
         ));
     }
     let harness = folder.path().join(HARNESS_DIR);
-    let config = Config::load(&harness).map_err(|e| e.to_string())?;
+    let mut config = Config::load(&harness).map_err(|e| e.to_string())?;
+    config.fact_board = board_for(&session.plan, next.condition, config.fact_board);
     let agent = config.role(role).map_err(|e| e.to_string())?.agent;
     if matches!(agents, Agents::Live) && agent != session.plan.agent {
         return Err(format!(
@@ -182,6 +232,7 @@ async fn one_run(
         stop: &one_step,
     };
     let before = store.steps().map_err(|e| e.to_string())?.len();
+    let failed_before = failed_tokens(&store)?;
     let end = orchestrator::run_watching(&copy, &store, &mut state, &team, setup)
         .await
         .map_err(|e| e.to_string())?;
@@ -229,6 +280,7 @@ async fn one_run(
         valid: why.is_none(),
         why,
         hard_failed,
+        tokens: run_tokens(&files.agent_log, &failed_before, &failed_tokens(&store)?),
     };
     let scored = Score {
         label: next.label.clone(),

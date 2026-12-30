@@ -21,7 +21,8 @@ const DEFAULT_PROBE_WEIGHT: u32 = 6;
 /// How much higher the bigger set's median must be by default to stay.
 const DEFAULT_MIN_GAIN: f64 = 2.0;
 
-/// Which text a run's prompt holds, from the most to the least.
+/// Which text a run's prompt holds: A, B and C from the most to the least, D
+/// for the fact board alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Condition {
     /// Everything as now: common rules, the role's skill, the agent note,
@@ -31,6 +32,9 @@ pub enum Condition {
     B,
     /// No skills: only the harness's frame (task, rights, handoff format).
     C,
+    /// Everything as in A, but without the fact board (see
+    /// [`crate::task::board`]); A then has the board switched on.
+    D,
 }
 
 impl Condition {
@@ -40,6 +44,7 @@ impl Condition {
             Condition::A => "A",
             Condition::B => "B",
             Condition::C => "C",
+            Condition::D => "D",
         }
     }
 }
@@ -58,7 +63,8 @@ impl FromStr for Condition {
             "A" | "a" => Ok(Condition::A),
             "B" | "b" => Ok(Condition::B),
             "C" | "c" => Ok(Condition::C),
-            other => Err(format!("{other:?} is not a condition (A, B or C)")),
+            "D" | "d" => Ok(Condition::D),
+            other => Err(format!("{other:?} is not a condition (A, B, C or D)")),
         }
     }
 }
@@ -120,6 +126,11 @@ impl Plan {
         }
     }
 
+    /// Does this eval compare a step with and without the fact board?
+    pub fn compares_board(&self) -> bool {
+        self.conditions.contains(&Condition::D)
+    }
+
     /// Reads and checks a `plan.toml` text.
     ///
     /// # Errors
@@ -166,7 +177,16 @@ impl Plan {
         sorted.sort();
         sorted.dedup();
         if sorted.len() < 2 || sorted != self.conditions {
-            return Err("conditions: at least two of A, B, C, in this order, each once".into());
+            return Err(
+                "conditions: at least two of A, B, C (or A and D), in this order, each once".into(),
+            );
+        }
+        if self.compares_board() && self.conditions != [Condition::A, Condition::D] {
+            return Err(
+                "conditions: D (no fact board) is compared only with A, as \"A\", \"D\": B and C \
+                 also differ in the skills"
+                    .into(),
+            );
         }
         if self.judge == self.agent {
             return Err(format!(
@@ -196,6 +216,7 @@ const HEADER: &str = "\
 # Eval plan, written before the first run (harness eval). Change it only
 # before the first run: the harness keeps its hash and refuses a changed plan.
 # conditions: A = all text as now, B = only the role's skill, C = no skills.
+# A and D: D = as A but without the fact board, to check the board itself.
 # probe_command runs the hidden tests in `probes` on each run's result.
 # rule: the bigger set stays only if its median is min_gain points higher.
 
@@ -228,13 +249,17 @@ mod tests {
 
     #[test]
     fn a_wrong_plan_is_refused_with_the_reason() {
-        let cases: [(Change, &str); 5] = [
+        let cases: [(Change, &str); 6] = [
             (|p| p.judge = AgentKind::Claude, "another agent"),
             (|p| p.replicates = 1, "replicates 1"),
             (|p| p.conditions = vec![Condition::A], "at least two"),
             (
                 |p| p.conditions = vec![Condition::C, Condition::A],
                 "in this order",
+            ),
+            (
+                |p| p.conditions = vec![Condition::A, Condition::C, Condition::D],
+                "compared only with A",
             ),
             (|p| p.schema_version = 2, "schema_version 2"),
         ];
@@ -249,8 +274,20 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_may_compare_the_fact_board() {
+        let mut board = plan();
+        board.conditions = vec![Condition::A, Condition::D];
+
+        board.check().unwrap();
+
+        assert!(board.compares_board());
+        assert!(!plan().compares_board());
+    }
+
+    #[test]
     fn conditions_are_read_from_letters() {
         assert_eq!("b".parse::<Condition>(), Ok(Condition::B));
-        "D".parse::<Condition>().unwrap_err();
+        assert_eq!("D".parse::<Condition>(), Ok(Condition::D));
+        "E".parse::<Condition>().unwrap_err();
     }
 }

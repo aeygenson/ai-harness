@@ -12,7 +12,7 @@ use super::files::{io_error, to_json, write};
 use super::plan::{Condition, Plan};
 use super::rule::{Score, Scores, SCORES_VERSION};
 use super::state::{EvalState, RunRecord, Stage};
-use super::{eval_dir, freeze, load, read_scores, EvalError, SCORES_FILE, STATE_FILE};
+use super::{board, eval_dir, freeze, load, read_scores, EvalError, SCORES_FILE, STATE_FILE};
 use crate::git::Repo;
 use crate::skills::{RoleSkills, Skills};
 use crate::task::handoff::Role;
@@ -91,6 +91,10 @@ pub fn begin(repo: &Repo, id: &str) -> Result<Session, EvalError> {
         return Err(EvalError::PlanChanged(id.to_string()));
     }
     let frozen = freeze::find(repo, &plan)?;
+    if state.runs.is_empty() {
+        // The user may have edited the conditions since the plan was made.
+        board::check(&plan, &frozen.source)?;
+    }
     let scores = read_scores(&dir.join(SCORES_FILE))?.unwrap_or(Scores {
         schema_version: SCORES_VERSION,
         scores: Vec::new(),
@@ -190,14 +194,14 @@ impl Session {
     }
 }
 
-/// The skills `role` gets under `condition`: A everything `harness.toml`
-/// gives it, B only its own base skill (no common rules, no agent note, no
+/// The skills `role` gets under `condition`: A and D everything `harness.toml`
+/// gives it (D only lacks the fact board), B only its own base skill (no common rules, no agent note, no
 /// chosen skills), C none. The prompt's frame (the task, what the role may
-/// change, the handoff format) is the same in all three.
+/// change, the handoff format) is the same in A, B and C.
 pub fn condition_skills(all: &Skills, role: Role, condition: Condition) -> Skills {
     let full = all.for_role(role);
     let chosen = match condition {
-        Condition::A => full,
+        Condition::A | Condition::D => full,
         Condition::B => RoleSkills {
             base: full
                 .base
@@ -225,7 +229,7 @@ pub fn skill_reads(log: &str, role: Role, condition: Condition) -> (Vec<String>,
         .map(|line| crate::text::safe_line(line, MAX_LOG_LINE))
         .collect();
     let allowed = |line: &String| match condition {
-        Condition::A => true,
+        Condition::A | Condition::D => true,
         // B has the role's own skill; any other skill file is a leak.
         Condition::B => line.matches(&marker).count() == line.matches(&own).count(),
         Condition::C => false,
