@@ -9,6 +9,7 @@ use std::process::Command;
 
 use harness_agents::{MockAgent, MockStep};
 use harness_core::git::Repo;
+use harness_core::task::board::Restore;
 use harness_core::task::handoff::{NextStep, Role, Verdict};
 use harness_core::task::orchestrator::{
     self, create_task, record_human_decision, HumanDecision, RunError,
@@ -123,6 +124,15 @@ async fn the_code_goes_back_to_the_step_with_a_new_commit_and_the_role_is_told()
         human.notes
     );
     assert!(steps.iter().any(|s| s.handoff.role == Role::Developer));
+    // The fact board needs to know which steps were undone: the user's
+    // approval and the developer's step after the architect's.
+    let undone = Restore {
+        kept_steps: 1,
+        done_steps: 3,
+    };
+    assert_eq!(state.restores, [undone]);
+    let (_, saved) = TaskStore::open(&repo.runs_dir(), "task-001").unwrap();
+    assert_eq!(saved.restores, [undone]);
 }
 
 #[tokio::test]
@@ -283,4 +293,46 @@ async fn a_project_inside_a_larger_repository_is_refused() {
 
     assert!(matches!(error, RunError::NotTopLevel), "{error}");
     assert_eq!(git_log(&outer_repo), before);
+}
+
+#[tokio::test]
+async fn a_restore_that_changes_no_code_is_not_recorded() {
+    let (_dir, repo, store, mut state) = task_with_code().await;
+    let developer = store.steps().unwrap()[2].dir.clone();
+
+    let decision = HumanDecision {
+        verdict: Verdict::Rejected,
+        next: NextStep::To(Role::Developer),
+        notes: "Again.",
+        restore_to: Some(&developer),
+    };
+    record_human_decision(&repo, &store, &mut state, decision).unwrap();
+
+    assert_eq!(state.restores, []);
+}
+
+#[tokio::test]
+async fn a_restore_is_recorded_when_the_decision_is_saved_on_the_second_try() {
+    let (dir, repo, store, mut state) = task_with_code().await;
+    let architect = store.steps().unwrap()[0].dir.clone();
+    let decision = HumanDecision {
+        verdict: Verdict::Rejected,
+        next: NextStep::To(Role::Developer),
+        notes: "Again.",
+        restore_to: Some(&architect),
+    };
+    record_human_decision(&repo, &store, &mut state, decision).unwrap();
+    // As after a crash: the code is restored, the decision is not saved.
+    let reset = Command::new("git")
+        .current_dir(dir.path())
+        .args(["reset", "-q", "--hard", "HEAD~1"])
+        .status()
+        .unwrap();
+    assert!(reset.success());
+    let (store, mut state) = TaskStore::open(&repo.runs_dir(), "task-001").unwrap();
+    assert_eq!(state.restores, []);
+
+    record_human_decision(&repo, &store, &mut state, decision).unwrap();
+
+    assert_eq!(state.restores.len(), 1);
 }

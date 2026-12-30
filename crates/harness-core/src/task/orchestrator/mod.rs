@@ -155,6 +155,13 @@ pub struct RunSetup<'a> {
     pub stop: &'a StopRequest,
 }
 
+impl RunSetup<'_> {
+    /// Does `harness.toml` switch the fact board on (see [`crate::task::board`])?
+    fn fact_board(&self) -> bool {
+        self.agents.config.is_some_and(|config| config.fact_board)
+    }
+}
+
 /// Like [`run_project`], with the files the tripwire watches given
 /// (tests watch a temporary home folder instead of the real one).
 pub async fn run_watching<A: AgentRunner>(
@@ -251,7 +258,7 @@ pub async fn run_watching<A: AgentRunner>(
             if let Some(stop) = check_changes(repo, role, &failure_logs)? {
                 return Ok(stop);
             }
-            match accept_inbox(store, state)? {
+            match accept_inbox(store, state, setup.fact_board())? {
                 Acceptance::Accepted { handoff, step_dir } => {
                     store.save_log(&step_dir, &outcome.log)?;
                     store.save_manifest(&step_dir, &manifest)?;

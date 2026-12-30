@@ -4,6 +4,7 @@
 //! scenario = "software"  # optional: the kind of project, see `crate::task::scenario`
 //! max_rounds = 5
 //! agent_timeout_minutes = 30
+//! fact_board = true      # optional: see `crate::task::board`
 //!
 //! [roles.architect]
 //! agent = "claude"
@@ -60,6 +61,10 @@ scenario = "software"
 
 max_rounds = 5
 agent_timeout_minutes = 30
+
+# Experimental: roles keep a short list of decisions and constraints that every
+# later role of the task sees. It makes prompts a little longer.
+# fact_board = true
 
 # Which agent works as each role: "claude" (Claude Code), "codex" (Codex CLI),
 # "antigravity" (Antigravity CLI), "dsh" (DeepSeek Harness, DeepSeek's own
@@ -161,6 +166,10 @@ pub struct Config {
     /// Time the computer slept counts too.
     #[serde(default = "default_timeout")]
     pub agent_timeout_minutes: u64,
+    /// `fact_board`: roles keep a short list of facts for each other (see
+    /// [`crate::task::board`]); off when the line is missing.
+    #[serde(default)]
+    pub fact_board: bool,
     /// `BTreeMap` keeps the roles sorted, so saved files are stable.
     #[serde(default)]
     pub roles: BTreeMap<Role, RoleConfig>,
@@ -498,6 +507,16 @@ mod tests {
         Config::parse("max_round = 5").unwrap_err();
         Config::parse("[roles.tester]\nagnet = \"claude\"").unwrap_err();
         Config::parse("[roles.designer]\nagent = \"claude\"").unwrap_err();
+    }
+
+    #[test]
+    fn the_fact_board_is_off_unless_switched_on() {
+        assert!(!Config::parse("").unwrap().fact_board);
+        assert!(!Config::parse(DEFAULT_CONFIG).unwrap().fact_board);
+        assert!(Config::parse("fact_board = true").unwrap().fact_board);
+        // The line in the template works once its `#` is removed.
+        let on = DEFAULT_CONFIG.replace("# fact_board = true", "fact_board = true");
+        assert!(Config::parse(&on).unwrap().fact_board);
     }
 
     #[test]

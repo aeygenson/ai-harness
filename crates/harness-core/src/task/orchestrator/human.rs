@@ -2,8 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
+use super::restore::step_label;
 use super::{commit_message, RunError};
 use crate::git::Repo;
+use crate::task::board::Restore;
 use crate::task::handoff::{Handoff, NextStep, Role, Verdict};
 use crate::task::rethink::DEFAULT_RETHINK_NOTE;
 use crate::task::routes::ArchitectJob;
@@ -144,14 +146,21 @@ pub fn record_human_decision(
         files: vec![],
         issues,
         answer_to: None,
+        board: vec![],
     };
+    let old_restores = state.restores.clone();
     let notes = match restore_to {
         Some(step_dir) => {
             // Check the decision on a copy first: a refused one (a wrong
             // route, a task that does not wait for the user) must not leave
             // a restored-code commit behind.
             state.clone().apply(&handoff).map_err(StoreError::from)?;
-            let line = super::restore::restore_code(repo, state, step_dir)?;
+            let restore = restore_of(store, step_dir)?;
+            let restored = super::restore::restore_code(repo, state, step_dir)?;
+            if restored.changed {
+                state.restores.extend(restore);
+            }
+            let line = restored.note;
             if notes.trim().is_empty() {
                 line
             } else {
@@ -161,9 +170,28 @@ pub fn record_human_decision(
         None => notes.to_string(),
     };
     let notes = notes.as_str();
-    let step_dir = store.record(state, &handoff, notes)?;
+    let step_dir = match store.record(state, &handoff, notes) {
+        Ok(step_dir) => step_dir,
+        Err(e) => {
+            // A refused decision leaves the state as it was.
+            state.restores = old_restores;
+            return Err(e.into());
+        }
+    };
     // Commit only the task folder: code the user changed themselves is theirs to commit.
     repo.commit_paths(&[store.dir()], &commit_message(&handoff))?;
     saved_runs::save(repo, store.dir());
     Ok(step_dir)
+}
+
+/// Which steps a restore to `step_dir` undoes, for the fact board; `None`
+/// when the step is not in the task's history.
+fn restore_of(store: &TaskStore, step_dir: &Path) -> Result<Option<Restore>, StoreError> {
+    let steps = store.steps()?;
+    let label = step_label(step_dir);
+    let index = steps.iter().position(|step| step_label(&step.dir) == label);
+    Ok(index.map(|index| Restore {
+        kept_steps: index + 1,
+        done_steps: steps.len(),
+    }))
 }

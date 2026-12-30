@@ -40,6 +40,7 @@ fn project() -> tempfile::TempDir {
         files: vec![],
         issues: vec![],
         answer_to: None,
+        board: vec![],
     };
     let step_dir = store.record(&mut state, &handoff, "See design.md").unwrap();
     // A terminal escape in the log must not reach the agent.

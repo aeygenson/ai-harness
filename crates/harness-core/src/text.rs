@@ -15,7 +15,8 @@ pub fn safe(text: &str) -> String {
     while let Some(c) = chars.next() {
         match c {
             '\u{1b}' => skip_escape(&mut chars),
-            '\n' => out.push('\n'),
+            // The Unicode line and paragraph separators break a line too.
+            '\n' | '\u{2028}' | '\u{2029}' => out.push('\n'),
             '\t' => out.push(' '),
             c if c.is_control() || is_direction_mark(c) => {}
             c => out.push(c),
@@ -114,5 +115,11 @@ mod tests {
         assert_eq!(safe_line("abcdef", 3), "abc");
         assert_eq!(safe_line("ab  cd", 3), "ab");
         assert_eq!(safe_line("\u{1b}[1m", 10), "");
+    }
+
+    #[test]
+    fn unicode_line_separators_are_line_breaks() {
+        assert_eq!(safe("a\u{2028}b\u{2029}c"), "a\nb\nc");
+        assert_eq!(safe_line("a\u{2028}b", 10), "a b");
     }
 }

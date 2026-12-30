@@ -9,9 +9,17 @@ use super::RunError;
 use crate::git::Repo;
 use crate::task::TaskState;
 
+/// What [`restore_code`] did.
+#[derive(Debug)]
+pub(super) struct Restored {
+    /// The line for the next role's notes that says so.
+    pub note: String,
+    /// False when the code already was as after the step.
+    pub changed: bool,
+}
+
 /// Makes the code outside `.harness/` as it was after the step in `step_dir`
 /// (a folder such as `runs/task-001/round-01/01-architect`) and commits it.
-/// Returns the line for the next role's notes that says so.
 ///
 /// Only what the restore itself changed is committed: an ignored file such
 /// as `.env` stays out of git even when an older `.gitignore` comes back.
@@ -26,7 +34,7 @@ pub(super) fn restore_code(
     repo: &Repo,
     state: &TaskState,
     step_dir: &Path,
-) -> Result<String, RunError> {
+) -> Result<Restored, RunError> {
     if !repo.is_top_level()? {
         return Err(RunError::NotTopLevel);
     }
@@ -51,20 +59,29 @@ pub(super) fn restore_code(
         state.task_id, state.round
     );
     let short = commit.get(..7).unwrap_or(&commit);
-    if !repo.commit_staged(&message)? {
-        return Ok(format!(
-            "The user asked to restore the code to how it was after step {step} \
-             (commit {short}); it already was, so nothing changed."
-        ));
+    // When this very restore is the last commit, saving the decision after it
+    // failed and the user tries again: the code was restored all the same.
+    let changed = repo.commit_staged(&message)? || repo.head_subject()? == message;
+    if !changed {
+        return Ok(Restored {
+            note: format!(
+                "The user asked to restore the code to how it was after step {step} \
+                 (commit {short}); it already was, so nothing changed."
+            ),
+            changed: false,
+        });
     }
-    Ok(format!(
-        "The harness restored the code outside .harness/ to how it was after step \
-         {step} (commit {short}); later changes to the code were undone."
-    ))
+    Ok(Restored {
+        note: format!(
+            "The harness restored the code outside .harness/ to how it was after step \
+             {step} (commit {short}); later changes to the code were undone."
+        ),
+        changed: true,
+    })
 }
 
 /// The step as the user sees it: `round-01/01-architect`.
-fn step_label(step_dir: &Path) -> String {
+pub(super) fn step_label(step_dir: &Path) -> String {
     let mut parts = step_dir.iter().rev().take(2).collect::<Vec<_>>();
     parts.reverse();
     parts

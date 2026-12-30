@@ -14,11 +14,13 @@
 //! harness at a time in a project folder, and `harness stop`), `overview`
 //! (what is going on in a project, for the main window's list), `saved_runs`
 //! (a copy of every task's records outside the working folder, so finished
-//! tasks stay visible after a branch switch) and `rethink` (noticing a task
+//! tasks stay visible after a branch switch), `board` (facts the roles keep
+//! for each other) and `rethink` (noticing a task
 //! that loops, and the architect's new approach).
 
 pub mod agent;
 pub mod agent_stubs;
+pub mod board;
 pub mod branch;
 pub mod commands;
 mod diff;
@@ -46,6 +48,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::task::board::Restore;
 use crate::task::handoff::{Handoff, NextStep, Role, Verdict, SCHEMA_VERSION};
 use crate::task::pull_request::PullRequest;
 use crate::task::rethink::RejectionCount;
@@ -121,6 +124,10 @@ pub struct TaskState {
     /// loop (see [`rethink`]); left out of `state.json` while it is empty.
     #[serde(default, skip_serializing_if = "RejectionCount::is_empty")]
     pub rejected_in_a_row: RejectionCount,
+    /// Each time the user restored older code, for the fact board (see
+    /// [`board`]); left out of `state.json` while it is empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restores: Vec<Restore>,
 }
 
 /// Why a handoff was refused. The task state is left unchanged.
@@ -244,6 +251,7 @@ impl TaskState {
             architect_job: ArchitectJob::Design,
             pull_request: None,
             rejected_in_a_row: RejectionCount::default(),
+            restores: vec![],
         }
     }
 
@@ -397,6 +405,7 @@ mod tests {
             files: vec![],
             issues,
             answer_to: None,
+            board: vec![],
         }
     }
 

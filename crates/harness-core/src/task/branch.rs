@@ -620,6 +620,7 @@ mod tests {
             files: vec![],
             issues: vec![],
             answer_to: None,
+            board: vec![],
         };
         store.record(&mut state, &handoff, "notes").unwrap();
         repo.commit_all("time-1 design").unwrap();

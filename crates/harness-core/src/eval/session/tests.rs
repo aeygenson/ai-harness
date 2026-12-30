@@ -36,6 +36,7 @@ fn project() -> (tempfile::TempDir, Repo, String) {
         files: vec![],
         issues: vec![],
         answer_to: None,
+        board: vec![],
     };
     fs::write(
         step.join("handoff.json"),

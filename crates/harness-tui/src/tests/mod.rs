@@ -49,6 +49,7 @@ fn handoff(role: Role, verdict: Verdict, next: NextStep, summary: &str) -> Hando
         files: vec![],
         issues: vec![],
         answer_to: None,
+        board: vec![],
     }
 }
 

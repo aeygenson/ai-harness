@@ -408,6 +408,7 @@ mod tests {
             files: vec![],
             issues: vec![],
             answer_to: None,
+            board: vec![],
         }
     }
 
@@ -430,6 +431,7 @@ mod tests {
                 architect_job: ArchitectJob::Design,
                 pull_request: None,
                 rejected_in_a_row: crate::task::rethink::RejectionCount::default(),
+                restores: vec![],
             },
             handoffs,
             failures: vec![],

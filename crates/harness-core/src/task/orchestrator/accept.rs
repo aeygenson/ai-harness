@@ -16,14 +16,21 @@ pub(super) enum Acceptance {
 
 /// Reads the agent's handoff and saves it as the next step. `Err` is only a
 /// real harness error (for example the disk is full).
+///
+/// Without `fact_board` a well-formed `board` field is dropped, not saved:
+/// nobody asked for it, and an older harness could not read the file.
 pub(super) fn accept_inbox(
     store: &TaskStore,
     state: &mut TaskState,
+    fact_board: bool,
 ) -> Result<Acceptance, StoreError> {
-    let (handoff, notes) = match store.read_inbox() {
+    let (mut handoff, notes) = match store.read_inbox() {
         Ok(found) => found,
         Err(e) => return Ok(Acceptance::Refused(format!("no valid handoff: {e}"))),
     };
+    if !fact_board {
+        handoff.board.clear();
+    }
     match store.record(state, &handoff, &notes) {
         Ok(step_dir) => Ok(Acceptance::Accepted { handoff, step_dir }),
         Err(StoreError::Refused(e)) => Ok(Acceptance::Refused(format!("handoff refused: {e}"))),

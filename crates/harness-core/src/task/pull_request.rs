@@ -175,6 +175,7 @@ mod tests {
                 files: vec![],
                 issues: vec![],
                 answer_to: None,
+                board: vec![],
             },
             notes: String::new(),
         }
