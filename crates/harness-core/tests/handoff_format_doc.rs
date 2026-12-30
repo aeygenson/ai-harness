@@ -7,6 +7,7 @@
 use std::fs;
 use std::path::Path;
 
+use harness_core::task::board::BoardChange;
 use harness_core::task::handoff::{AnswerTo, FileChange, Handoff, Issue};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -62,6 +63,7 @@ fn check(example: &Value) -> Result<(), String> {
         read_as::<FileChange>(example),
         read_as::<Issue>(example),
         read_as::<AnswerTo>(example),
+        read_as::<BoardChange>(example),
     ];
     if attempts.iter().any(Result::is_ok) {
         return Ok(());

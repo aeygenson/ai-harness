@@ -98,6 +98,7 @@ mod tests {
             files: vec![],
             issues: vec![],
             answer_to: None,
+            board: vec![],
         };
         store.record(&mut state, &design, "notes").unwrap();
     }

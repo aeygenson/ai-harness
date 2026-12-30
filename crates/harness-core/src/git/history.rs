@@ -10,6 +10,11 @@ impl Repo {
         self.git(&["show", &format!("HEAD:{file}")]).ok()
     }
 
+    /// The first line of the last commit's message.
+    pub fn head_subject(&self) -> Result<String, GitError> {
+        Ok(self.git(&["log", "-1", "--format=%s"])?.trim().to_string())
+    }
+
     /// The text of `file` in the last commit that changed `changed` (both
     /// relative to the project, with `/`). `None` if there is no such commit
     /// or the file did not exist in it.

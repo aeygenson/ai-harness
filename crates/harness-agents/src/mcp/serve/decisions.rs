@@ -376,6 +376,7 @@ mod tests {
             files: vec![],
             issues: vec![],
             answer_to: None,
+            board: vec![],
         };
         store.record(&mut state, &handoff, "See design.md").unwrap();
         repo.commit_all("design").unwrap();
@@ -533,6 +534,7 @@ mod tests {
                 role,
                 reason: "It is about the design".into(),
             }),
+            board: vec![],
         };
         store.record(&mut state_now, &handoff, "").unwrap();
         repo.commit_all("question").unwrap();

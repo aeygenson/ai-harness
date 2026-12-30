@@ -2,6 +2,7 @@
 
 use crate::git::Repo;
 use crate::task::agent::RoleJob;
+use crate::task::board::Board;
 use crate::task::facts;
 use crate::task::handoff::Role;
 use crate::task::manifest::{self, Manifest};
@@ -52,10 +53,14 @@ pub(super) fn prepare_job(
     }
     let skills = setup.skills.for_role(role);
     let user_note = role_note::read(store, state, role);
+    let board = setup
+        .fact_board()
+        .then(|| Board::build(steps.iter().map(|step| &step.handoff), &state.restores));
     let context = prompt::Context {
         description: &store.description()?,
         previous: steps.last().map(|step| &step.handoff),
         facts: &facts,
+        board: board.as_ref(),
         skills: &skills,
         resumed: earlier.resumed,
         retry_reason: earlier.retry_reason,

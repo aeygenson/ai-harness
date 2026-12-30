@@ -6,6 +6,7 @@ use std::str::FromStr;
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::task::board::{BoardChange, MAX_FACT_CHARS};
 use crate::task::scenario::Scenario;
 use crate::text;
 
@@ -221,6 +222,10 @@ pub struct Handoff {
     /// (see [`Handoff::suggested_answer`]). Older handoffs do not have it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer_to: Option<AnswerTo>,
+    /// Changes to the task's fact board (see [`crate::task::board`]); left out
+    /// when there are none. Older handoffs do not have it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub board: Vec<BoardChange>,
 }
 
 impl Handoff {
@@ -251,6 +256,9 @@ impl Handoff {
         }
         if let Some(answer) = self.answer_to.as_mut() {
             answer.reason = text::safe(&answer.reason);
+        }
+        for change in &mut self.board {
+            change.make_text_safe();
         }
     }
 
@@ -298,7 +306,10 @@ impl Handoff {
         {
             return Some(("answer_to.reason", MAX_REASON_CHARS));
         }
-        None
+        self.board
+            .iter()
+            .find_map(BoardChange::too_long_field)
+            .map(|field| (field, MAX_FACT_CHARS))
     }
 
     /// Writes the handoff as nicely indented JSON.
@@ -404,6 +415,34 @@ mod tests {
     fn rejects_an_unknown_verdict() {
         let bad = TESTER_EXAMPLE.replace("\"rejected\"", "\"maybe\"");
         Handoff::from_json(&bad).unwrap_err();
+    }
+
+    #[test]
+    fn a_handoff_without_a_board_is_written_without_the_field() {
+        let handoff = Handoff::from_json(TESTER_EXAMPLE).unwrap();
+        assert_eq!(handoff.board, []);
+        // An older harness refuses fields it does not know.
+        assert!(!handoff.to_json().unwrap().contains("board"));
+    }
+
+    #[test]
+    fn a_board_text_is_made_safe_and_has_a_limit() {
+        let mut handoff = Handoff::from_json(TESTER_EXAMPLE).unwrap();
+        let fact = |text: String| BoardChange::Add {
+            text,
+            source: "src/a.rs".into(),
+        };
+        handoff.board = vec![fact("\u{1b}[31mred".into())];
+        handoff.make_text_safe();
+        assert_eq!(handoff.board, [fact("red".into())]);
+
+        handoff.board.push(fact("я".repeat(MAX_FACT_CHARS)));
+        assert_eq!(handoff.too_long_field(), None);
+        handoff.board.push(fact("я".repeat(MAX_FACT_CHARS + 1)));
+        assert_eq!(
+            handoff.too_long_field(),
+            Some(("board.text", MAX_FACT_CHARS))
+        );
     }
 
     #[test]

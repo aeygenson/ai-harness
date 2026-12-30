@@ -408,9 +408,9 @@ fn write_result_in_round(
         files: vec![],
         issues,
         answer_to: None,
+        board: vec![],
     };
-    let json = serde_json::to_string_pretty(&handoff)?;
-    fs::write(job.output_dir.join("handoff.json"), json)?;
+    fs::write(job.output_dir.join("handoff.json"), handoff.to_json()?)?;
     fs::write(
         job.output_dir.join("notes.md"),
         format!("{:?}: {summary}\n", job.role),

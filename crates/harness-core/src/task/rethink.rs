@@ -233,6 +233,7 @@ mod tests {
             files: vec![],
             issues,
             answer_to: None,
+            board: vec![],
         }
     }
 

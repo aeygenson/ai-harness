@@ -308,6 +308,7 @@ mod tests {
             files: files.to_vec(),
             issues: vec![],
             answer_to: None,
+            board: vec![],
         };
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("handoff.json"), handoff.to_json().unwrap()).unwrap();
