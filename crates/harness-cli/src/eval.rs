@@ -28,7 +28,8 @@ pub(crate) enum EvalCommand {
         #[arg(long)]
         step: String,
         /// The conditions to compare, from most text to least: `A,B,C`
-        /// (A all text, B only the role's skill, C no skills).
+        /// (A all text, B only the role's skill, C no skills), or `A,D` to
+        /// check the fact board (D is A without it).
         #[arg(long, value_delimiter = ',', value_parser = parse_condition)]
         conditions: Option<Vec<Condition>>,
         /// Runs per condition (2 to 10, default 3).
@@ -136,7 +137,7 @@ fn confirm(repo: &Repo, id: &str) -> Result<bool> {
     Ok(answer.trim().eq_ignore_ascii_case("yes"))
 }
 
-/// `A`, `B` or `C` for `--conditions`.
+/// `A`, `B`, `C` or `D` for `--conditions`.
 fn parse_condition(text: &str) -> Result<Condition, String> {
     text.parse()
 }

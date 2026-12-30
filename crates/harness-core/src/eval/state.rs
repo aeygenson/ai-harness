@@ -50,6 +50,10 @@ pub struct RunRecord {
     /// A hard probe failed in this run.
     #[serde(default)]
     pub hard_failed: bool,
+    /// Tokens the role's agent read and wrote in the step and in refused
+    /// attempts before it, cached ones included; `None` when a log does not say (see [`crate::retro::usage`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
 }
 
 /// The whole `eval.json`.

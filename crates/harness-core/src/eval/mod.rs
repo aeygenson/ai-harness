@@ -1,9 +1,9 @@
 //! `harness eval`: does a piece of text (a skill, the common rules) make a
-//! role's work better, worse, or no different?
+//! role's work better, worse, or no different? And does the fact board?
 //!
 //! One finished step of a task is frozen and run again with different sets
-//! of text (conditions A, B, C, see [`plan::Condition`]); each run is scored
-//! by probe tests and a blind judge, and a rule written down beforehand
+//! of text (conditions A, B, C, see [`plan::Condition`]) or without the fact
+//! board (A, D); each run is scored by probe tests and a blind judge, and a rule written down beforehand
 //! decides. Everything lives in `.harness/evals/eval-NNN/`:
 //!
 //! - `plan.toml`: what is checked and the rule ([`plan`]);
@@ -13,6 +13,7 @@
 //!
 //! Design: `docs/design.md`, section «harness eval».
 
+pub mod board;
 mod files;
 pub mod freeze;
 pub mod judge;
@@ -103,7 +104,7 @@ pub struct PlanRequest {
     pub task: String,
     /// The step, for example `round-02/03-tester`.
     pub step: String,
-    /// The conditions; all three when `None`.
+    /// The conditions; A, B and C when `None`.
     pub conditions: Option<Vec<Condition>>,
     /// Runs per condition; 3 when `None`.
     pub replicates: Option<u32>,
@@ -128,7 +129,7 @@ pub struct EvalInfo {
 /// The task or step is not there, a value is out of range, or the files
 /// cannot be written or committed.
 pub fn create(repo: &Repo, request: &PlanRequest) -> Result<String, EvalError> {
-    let (role, _) = finished_step(repo, &request.task, &request.step)?;
+    let (role, source) = finished_step(repo, &request.task, &request.step)?;
     let config = Config::load(&repo.root().join(HARNESS_DIR))?;
     let agent = config.role(role)?.agent;
     let mut plan = Plan::new(&request.task, &request.step, agent, judge_for(agent));
@@ -139,6 +140,7 @@ pub fn create(repo: &Repo, request: &PlanRequest) -> Result<String, EvalError> {
         plan.replicates = replicates;
     }
     plan.check().map_err(EvalError::BadPlan)?;
+    board::check(&plan, &source)?;
     let evals = repo.root().join(HARNESS_DIR).join(EVALS_DIR);
     let id = format!("eval-{:03}", next_number(&evals));
     let dir = evals.join(&id);

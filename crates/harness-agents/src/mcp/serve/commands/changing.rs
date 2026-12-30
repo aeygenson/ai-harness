@@ -58,7 +58,7 @@ pub(super) fn definitions() -> Vec<Value> {
             &json!({
                 "task": { "type": "string", "description": "The task, for example task-012." },
                 "step": { "type": "string", "description": "The finished step, for example round-02/03-tester." },
-                "conditions": { "type": "string", "description": "From most text to least, for example A,B,C (A all, B only the role's skill, C none)." },
+                "conditions": { "type": "string", "description": "From most text to least, for example A,B,C (A all, B only the role's skill, C none), or A,D to check the fact board (D is A without it)." },
                 "replicates": { "type": "integer", "description": "Runs per condition, 2 to 10 (default 3)." },
             }),
             &["task", "step"],

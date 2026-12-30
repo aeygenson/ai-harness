@@ -9,7 +9,7 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use super::files::{broken, io_error, read};
+use super::files::{broken, io_error, read, remove_dir};
 use super::plan::Plan;
 use super::{finished_step, EvalError, EVALS_DIR};
 use crate::config::{Config, CONFIG_FILE};
@@ -111,14 +111,6 @@ fn copy_plugins(harness_dir: &Path, project: &Path, into: &Path) -> Result<(), E
         let to = into.join(&relative);
         remove_dir(&to)?;
         copy_dir(&from, &to).map_err(|source| io_error(&to, source))?;
-    }
-    Ok(())
-}
-
-/// Removes `dir` with everything in it; nothing to do when it is not there.
-fn remove_dir(dir: &Path) -> Result<(), EvalError> {
-    if dir.exists() {
-        fs::remove_dir_all(dir).map_err(|source| io_error(dir, source))?;
     }
     Ok(())
 }

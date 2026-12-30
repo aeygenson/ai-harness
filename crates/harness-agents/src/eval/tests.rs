@@ -1,7 +1,8 @@
 //! Tests of check runs on a real project whose tester step really ran.
 
-use harness_core::eval::plan::Condition;
+use harness_core::config::AgentKind;
 use harness_core::eval::{self, PlanRequest};
+use harness_core::task::board::BoardChange;
 use harness_core::task::handoff::{NextStep, Role, Verdict};
 use harness_core::task::orchestrator::create_task_anyway;
 use harness_core::task::scenario::Workflow;
@@ -219,4 +220,139 @@ async fn a_failing_probe_gives_no_points() {
 
     assert_eq!(score.probes, 0.0);
     assert!(files.probes.contains("no-such-command"), "{}", files.probes);
+}
+
+#[test]
+fn the_condition_decides_about_the_board_only_in_an_eval_of_the_board() {
+    let mut plan = Plan::new(
+        "task-001",
+        "round-01/01-tester",
+        AgentKind::Claude,
+        AgentKind::Codex,
+    );
+    assert!(board_for(&plan, Condition::A, true));
+    assert!(!board_for(&plan, Condition::A, false));
+
+    plan.conditions = vec![Condition::A, Condition::D];
+    assert!(board_for(&plan, Condition::A, false));
+    assert!(!board_for(&plan, Condition::D, true));
+}
+
+/// A project with task-001 whose developer noted a fact on the board and
+/// whose tester step `round-01/02-tester` was then run by the mock.
+async fn project_with_a_fact() -> (tempfile::TempDir, Repo) {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = Repo::init(dir.path()).unwrap();
+    let harness = dir.path().join(HARNESS_DIR);
+    fs::create_dir_all(&harness).unwrap();
+    // The setting is off: the condition switches the board on.
+    fs::write(
+        harness.join("harness.toml"),
+        "[roles.developer]\nagent = \"claude\"\n[roles.tester]\nagent = \"claude\"\n",
+    )
+    .unwrap();
+    repo.commit_all("start").unwrap();
+    let (store, mut state) = create_task_anyway(
+        &repo,
+        "task-001",
+        "Check the app",
+        Workflow::Task,
+        DEFAULT_MAX_ROUNDS,
+    )
+    .unwrap();
+    store
+        .save_stage(&mut state, Stage::Working(Role::Developer))
+        .unwrap();
+    let developer = Handoff {
+        schema_version: 1,
+        task_id: "task-001".into(),
+        round: 1,
+        role: Role::Developer,
+        verdict: Verdict::Approved,
+        next_role: NextStep::To(Role::Architect),
+        summary: "written".into(),
+        skills_used: vec![],
+        files: vec![],
+        issues: vec![],
+        answer_to: None,
+        board: vec![BoardChange::Add {
+            text: "Dates are in UTC.".into(),
+            source: "app.txt".into(),
+        }],
+    };
+    let noted = store.record(&mut state, &developer, "notes").unwrap();
+    store.save_log(&noted, "Dates are in UTC.").unwrap();
+    store
+        .save_stage(&mut state, Stage::Working(Role::Tester))
+        .unwrap();
+    repo.commit_all("developer step").unwrap();
+    let agent = MockAgent::new().then(
+        Role::Tester,
+        MockStep::finish(Verdict::Approved, NextStep::To(Role::Security)),
+    );
+    let stop = StopRequest::new();
+    stop.toggle_after_step();
+    let setup = RunSetup {
+        skills: &Skills::none(),
+        watched: &Watched::for_repo(&repo).unwrap(),
+        agents: AgentFacts {
+            config: None,
+            versions: &BTreeMap::new(),
+        },
+        stop: &stop,
+    };
+    orchestrator::run_watching(&repo, &store, &mut state, &agent, setup)
+        .await
+        .unwrap();
+    (dir, repo)
+}
+
+#[tokio::test]
+async fn an_eval_of_the_board_runs_with_and_without_it() {
+    let (dir, repo) = project_with_a_fact().await;
+    let request = |step: &str| PlanRequest {
+        task: "task-001".into(),
+        step: step.into(),
+        conditions: Some(vec![Condition::A, Condition::D]),
+        replicates: Some(2),
+    };
+    // Nothing was on the board before the first step.
+    let error = eval::create(&repo, &request("round-01/01-developer")).unwrap_err();
+    assert!(error.to_string().contains("was empty before"), "{error}");
+    let id = eval::create(&repo, &request("round-01/02-tester")).unwrap();
+    let session = session::begin(&repo, &id).unwrap();
+
+    for (condition, expected) in [(Condition::A, true), (Condition::D, false)] {
+        let next = NextRun {
+            label: "R1".into(),
+            condition,
+        };
+        let into = tempfile::tempdir().unwrap();
+        fresh_copy(&session, dir.path(), &next, into.path()).unwrap();
+        let step = into
+            .path()
+            .join(".harness/runs/task-001/round-01/01-developer");
+        let handoff = fs::read_to_string(step.join("handoff.json")).unwrap();
+        assert_eq!(handoff.contains("UTC"), expected, "{condition}: {handoff}");
+        assert!(!step.join("agent.log").exists());
+    }
+
+    let report = run_mock(&repo, &id, |_| {}).await.unwrap();
+
+    assert!(report.contains("Conditions A, D"), "{report}");
+    assert!(!report.contains("not counted"), "{report}");
+    assert!(report.contains("- A against D:"), "{report}");
+    assert!(report.contains("leave the fact board off"), "{report}");
+}
+
+#[test]
+fn a_run_also_pays_for_the_attempts_refused_before_it() {
+    let log = r#"{"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":5}}"#;
+
+    assert_eq!(run_tokens(log, &[], &[]), Some(105));
+    // An older failure of the task is not this run's.
+    assert_eq!(run_tokens(log, &[Some(7)], &[Some(40), Some(7)]), Some(145));
+    assert_eq!(run_tokens(log, &[None], &[None, Some(40)]), Some(145));
+    assert_eq!(run_tokens(log, &[], &[None]), None);
+    assert_eq!(run_tokens("no usage", &[], &[]), None);
 }

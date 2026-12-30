@@ -30,3 +30,11 @@ pub(super) fn broken(path: &Path, why: String) -> EvalError {
         why,
     }
 }
+
+/// Removes `dir` with everything in it; nothing to do when it is not there.
+pub(super) fn remove_dir(dir: &Path) -> Result<(), EvalError> {
+    if dir.exists() {
+        fs::remove_dir_all(dir).map_err(|source| io_error(dir, source))?;
+    }
+    Ok(())
+}

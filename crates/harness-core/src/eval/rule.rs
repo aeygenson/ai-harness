@@ -58,11 +58,17 @@ pub struct Comparison {
     pub bigger_median: Option<f64>,
     /// The median total of the smaller one's valid runs.
     pub smaller_median: Option<f64>,
+    /// The median tokens of the bigger one's valid runs. Only shown: the rule
+    /// decides by the scores.
+    pub bigger_tokens: Option<u64>,
+    /// The median tokens of the smaller one's valid runs.
+    pub smaller_tokens: Option<u64>,
     /// What the rule says.
     pub outcome: Outcome,
 }
 
-/// Compares each condition with the next smaller one (A with B, B with C).
+/// Compares each condition with the next smaller one (A with B, B with C),
+/// or A with D.
 pub fn compare(
     conditions: &[Condition],
     replicates: u32,
@@ -91,6 +97,8 @@ pub fn compare(
                 smaller: pair[1],
                 bigger_median: median(&bigger),
                 smaller_median: median(&smaller),
+                bigger_tokens: median_tokens(pair[0], runs),
+                smaller_tokens: median_tokens(pair[1], runs),
                 outcome,
             }
         })
@@ -119,6 +127,27 @@ fn totals(condition: Condition, runs: &[RunRecord], scores: &[Score]) -> Vec<f64
         .filter_map(|run| scores.iter().find(|score| score.label == run.label))
         .map(|score| score.total)
         .collect()
+}
+
+/// The median tokens of the valid runs of `condition`; `None` unless every
+/// one of them says how many it used, so both sides count the same way.
+fn median_tokens(condition: Condition, runs: &[RunRecord]) -> Option<u64> {
+    let mut tokens = runs
+        .iter()
+        .filter(|run| run.condition == condition && run.valid)
+        .map(|run| run.tokens)
+        .collect::<Option<Vec<u64>>>()?;
+    tokens.sort_unstable();
+    let middle = tokens.len() / 2;
+    // The same as `median` below, for whole numbers.
+    if tokens.len() % 2 == 1 {
+        Some(tokens[middle])
+    } else {
+        Some(u64::midpoint(
+            *tokens.get(middle.checked_sub(1)?)?,
+            tokens[middle],
+        ))
+    }
 }
 
 /// The middle value (the mean of the two middle ones for an even count).
@@ -153,6 +182,7 @@ mod tests {
             valid: true,
             why: None,
             hard_failed: false,
+            tokens: None,
         }
     }
 
@@ -219,5 +249,26 @@ mod tests {
     fn the_median_of_an_even_count_is_the_mean_of_the_middle_two() {
         assert_eq!(median(&[1.0, 9.0, 3.0, 5.0]), Some(4.0));
         assert_eq!(median(&[]), None);
+    }
+
+    #[test]
+    fn tokens_are_compared_only_when_every_valid_run_says_them() {
+        let with = |label: &str, condition, tokens| RunRecord {
+            tokens,
+            ..run(label, condition)
+        };
+        let mut runs = vec![
+            with("R1", Condition::A, Some(100)),
+            with("R2", Condition::A, Some(300)),
+            with("R3", Condition::D, Some(90)),
+            with("R4", Condition::D, None),
+        ];
+
+        assert_eq!(median_tokens(Condition::A, &runs), Some(200));
+        assert_eq!(median_tokens(Condition::D, &runs), None);
+        assert_eq!(median_tokens(Condition::B, &runs), None);
+        // A run that does not count is not asked.
+        runs[3].valid = false;
+        assert_eq!(median_tokens(Condition::D, &runs), Some(90));
     }
 }
