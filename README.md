@@ -233,7 +233,7 @@ agents**, and a record of what that looks like when it is done carefully.
 - **Designed before coded.** Every part started as a written design, discussed and approved
   before any code was written ([docs/design.md](docs/design.md) keeps the decisions).
 - **AI writes, a human decides.** The code was written with Claude Code in small pull
-  requests, about 120 of them. Each one was reviewed and merged by a person, and each one
+  requests, more than 240 of them. Each one was merged with a person's approval, and each one
   had to pass CI on Linux, macOS and Windows.
 - **Rules for agents live in the repo.** [AGENTS.md](AGENTS.md) tells every coding agent how
   to work here: readable code for a Rust learner, no `unwrap()` in production paths, no
@@ -242,7 +242,7 @@ agents**, and a record of what that looks like when it is done carefully.
 - **The machine checks the rules.** Clippy runs with the `pedantic` group and selected
   `restriction` lints as errors, `missing_docs` fails the build, and `cargo deny` checks
   every dependency for known vulnerabilities every day.
-- **Tested without the network.** Around 380 tests use a mock agent, a fake program and
+- **Tested without the network.** More than 1,200 tests use a mock agent, a fake program and
   temporary git repositories, so they run the same on every system.
 - **Used for real.** The harness has driven its own agents to build other projects, such as
   a Solana escrow program written entirely by the roles.
@@ -252,6 +252,8 @@ and checks keep it honest, and a person stays in charge of the decisions that ma
 
 ## Status
 
-Version 0.12.0. The core flow, seven agents (Cursor CLI, Muse Code and the ACP agent are new and not yet tried live; Gemini CLI is hidden because Google no longer serves it with a personal login), the TUI, MCP, plugins, retrospectives and the
+Version 0.12.0. The core flow, seven agents (Muse Code is new and not yet tried on real work,
+and the ACP agent has been tried live only with OpenCode; Gemini CLI is hidden because Google
+no longer serves it with a personal login), the TUI, MCP, plugins, retrospectives and the
 installers all work and are used on Linux. macOS and Windows pass CI; live testing on
 those systems is in progress.
