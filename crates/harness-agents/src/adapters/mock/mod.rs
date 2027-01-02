@@ -4,14 +4,16 @@
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::future::Future;
-use std::path::Path;
-use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use harness_core::task::agent::{AgentOutcome, AgentRunner, RoleJob, RunEnd};
-use harness_core::task::handoff::{Handoff, Issue, NextStep, Role, Severity, Verdict};
+use harness_core::task::handoff::{NextStep, Role, Verdict};
 use harness_core::task::stop_request::StopWhen;
+
+mod files;
+
+use files::{git_ok, write_files, write_result, write_result_in_round};
 
 /// Why a lock of the mock can fail: another thread panicked while it held it,
 /// which only happens in a test that is already broken.
@@ -65,6 +67,10 @@ pub enum MockStep {
     TimeOut(Vec<(String, String)>),
     /// Change project files, then stop as if the subscription limit was hit.
     UsageLimitAfterWriting(Vec<(String, String)>),
+    /// Change project files, then stop as if the connection was lost.
+    Disconnect(Vec<(String, String)>),
+    /// Change project files, then stop as if the login was refused.
+    SignedOut(Vec<(String, String)>),
     /// Write these files into the output folder only, like the retrospective.
     WriteOutput(Vec<(String, String)>),
     /// Change project files, then stop as if the user pressed «Stop now».
@@ -128,6 +134,7 @@ pub struct MockAgent {
     script: Mutex<HashMap<Role, VecDeque<MockStep>>>,
     calls: Mutex<Vec<Role>>,
     prompts: Mutex<Vec<String>>,
+    pauses: Mutex<Vec<Duration>>,
 }
 
 impl MockAgent {
@@ -169,6 +176,15 @@ impl MockAgent {
         self.prompts.lock().expect(LOCK_POISONED).clone()
     }
 
+    /// How long each run was asked to wait first, in order; the mock never waits.
+    ///
+    /// # Panics
+    ///
+    /// Only if another thread panicked while it held the mock's lock (a broken test).
+    pub fn pauses(&self) -> Vec<Duration> {
+        self.pauses.lock().expect(LOCK_POISONED).clone()
+    }
+
     fn next_step(&self, role: Role) -> MockStep {
         self.script
             .lock()
@@ -191,6 +207,14 @@ impl MockAgent {
             }
             MockStep::UsageLimitAfterWriting(files) => {
                 return stop_after_writing(job, &files, RunEnd::UsageLimit, log);
+            }
+            MockStep::Disconnect(files) => {
+                let end = RunEnd::Disconnected("Connection closed mid-response".into());
+                return stop_after_writing(job, &files, end, log);
+            }
+            MockStep::SignedOut(files) => {
+                let end = RunEnd::SignInFailed("Not logged in".into());
+                return stop_after_writing(job, &files, end, log);
             }
             MockStep::StopNow(files) => {
                 return stop_after_writing(job, &files, RunEnd::StoppedByUser, log);
@@ -274,6 +298,10 @@ impl AgentRunner for MockAgent {
             .lock()
             .expect(LOCK_POISONED)
             .push(job.prompt.clone());
+        self.pauses
+            .lock()
+            .expect(LOCK_POISONED)
+            .push(job.start_after);
         let log = format!("mock {:?}, round {}", job.role, job.round);
         let step = self.next_step(job.role);
         async move {
@@ -341,15 +369,6 @@ fn stop_after_writing(
     AgentOutcome { end, log }
 }
 
-/// Runs `git` with `args` in `project_dir`, as an agent would; `true` when it worked.
-fn git_ok(project_dir: &Path, args: &[&str]) -> bool {
-    Command::new("git")
-        .current_dir(project_dir)
-        .args(args)
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
 /// `Succeeded` when the mock's step worked; a failed step reads like a crash.
 fn done_if(worked: bool) -> RunEnd {
     if worked {
@@ -357,62 +376,4 @@ fn done_if(worked: bool) -> RunEnd {
     } else {
         RunEnd::Failed("the mock agent's step did not work".into())
     }
-}
-
-fn write_files(project_dir: &Path, files: &[(String, String)]) -> std::io::Result<()> {
-    for (path, text) in files {
-        let path = project_dir.join(path);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(path, text)?;
-    }
-    Ok(())
-}
-
-fn write_result(
-    job: &RoleJob,
-    verdict: Verdict,
-    next: NextStep,
-    summary: &str,
-) -> std::io::Result<()> {
-    write_result_in_round(job, job.round, verdict, next, summary)
-}
-
-/// Like [`write_result`], with the round written into `handoff.json` given.
-fn write_result_in_round(
-    job: &RoleJob,
-    round: u32,
-    verdict: Verdict,
-    next: NextStep,
-    summary: &str,
-) -> std::io::Result<()> {
-    let issues = if verdict == Verdict::Rejected {
-        vec![Issue {
-            severity: Severity::High,
-            location: None,
-            description: summary.to_string(),
-        }]
-    } else {
-        vec![]
-    };
-    let handoff = Handoff {
-        schema_version: 1,
-        task_id: job.task_id.clone(),
-        round,
-        role: job.role,
-        verdict,
-        next_role: next,
-        summary: summary.to_string(),
-        skills_used: vec![],
-        files: vec![],
-        issues,
-        answer_to: None,
-        board: vec![],
-    };
-    fs::write(job.output_dir.join("handoff.json"), handoff.to_json()?)?;
-    fs::write(
-        job.output_dir.join("notes.md"),
-        format!("{:?}: {summary}\n", job.role),
-    )
 }

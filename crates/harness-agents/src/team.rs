@@ -7,7 +7,7 @@ use harness_core::config::AgentKind;
 use harness_core::task::agent::{AgentOutcome, AgentRunner, RoleJob};
 use harness_core::task::handoff::Role;
 
-use crate::process::failed;
+use crate::process::{failed, note_live, stop_now_pressed, STOPPED_BY_USER};
 use crate::{Acp, Antigravity, ClaudeCode, Codex, Cursor, Dsh, Gemini, MockAgent, Muse};
 
 /// One of the agents the harness knows.
@@ -84,8 +84,31 @@ impl Team {
     }
 }
 
+/// Waits as long as the job asks (see [`RoleJob::start_after`]); `false` when
+/// the user pressed «Stop now» meanwhile.
+async fn wait_to_start(job: &RoleJob) -> bool {
+    if job.start_after.is_zero() {
+        return true;
+    }
+    note_live(&format!(
+        "The connection was lost. The {} tries again in {} s.",
+        job.role,
+        job.start_after.as_secs()
+    ));
+    tokio::select! {
+        () = tokio::time::sleep(job.start_after) => true,
+        () = stop_now_pressed(&job.stop) => false,
+    }
+}
+
 impl AgentRunner for Team {
     async fn run(&self, job: &RoleJob) -> AgentOutcome {
+        if !wait_to_start(job).await {
+            return failed(
+                String::new(),
+                format!("{STOPPED_BY_USER} before the agent started"),
+            );
+        }
         match self.agents.get(&job.role) {
             Some(agent) => agent.run(job).await,
             None => failed(
@@ -113,6 +136,7 @@ mod tests {
             prompt: String::new(),
             output_dir: PathBuf::from(dir),
             stop: harness_core::task::stop_request::StopRequest::new(),
+            start_after: std::time::Duration::ZERO,
         }
     }
 
@@ -134,5 +158,22 @@ mod tests {
             "{:?}",
             outcome.end
         );
+    }
+
+    #[tokio::test]
+    async fn stop_now_ends_the_wait_before_a_new_try() {
+        let dir = tempfile::tempdir().unwrap();
+        let tester = MockAgent::new().then(
+            Role::Tester,
+            MockStep::finish(Verdict::Approved, NextStep::To(Role::Security)),
+        );
+        let team = Team::new().with(Role::Tester, AnyAgent::Mock(tester));
+        let mut job = job(Role::Tester, dir.path());
+        job.start_after = std::time::Duration::from_secs(600);
+        job.stop.stop_now();
+
+        let outcome = team.run(&job).await;
+
+        assert_eq!(outcome.end, RunEnd::StoppedByUser);
     }
 }

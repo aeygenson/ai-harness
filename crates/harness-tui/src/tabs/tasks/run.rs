@@ -228,6 +228,14 @@ fn outcome_text(outcome: &Outcome, tr: &I18n) -> Message {
         StopReason::UsageLimitReached(r) => {
             Message::error(tr.f("tasks.stop_usage", &[("task", task), ("role", &role(r))]))
         }
+        StopReason::Disconnected { role: r, problem } => Message::error(tr.f(
+            "tasks.stop_disconnected",
+            &[("task", task), ("role", &role(r)), ("problem", problem)],
+        )),
+        StopReason::SignInFailed { role: r, problem } => Message::error(tr.f(
+            "tasks.stop_signed_out",
+            &[("task", task), ("role", &role(r)), ("problem", problem)],
+        )),
         StopReason::TimedOut(r) => {
             Message::error(tr.f("tasks.stop_timeout", &[("task", task), ("role", &role(r))]))
         }

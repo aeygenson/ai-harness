@@ -13,6 +13,7 @@ fn job(role: Role) -> RoleJob {
         prompt: "do it".into(),
         output_dir: PathBuf::from("/work/app/.harness/runs/task-001/inbox"),
         stop: harness_core::task::stop_request::StopRequest::new(),
+        start_after: std::time::Duration::ZERO,
     }
 }
 
@@ -111,8 +112,8 @@ async fn a_run_succeeds_on_a_result_event_and_fails_with_cursors_message() {
 
     harness_fake::install(&bin, "agent", "eprint Error: not logged in\nexit 1\n");
     let outcome = cursor.run(&job).await;
-    let RunEnd::Failed(message) = outcome.end else {
-        panic!("expected a failed run: {:?}", outcome.end);
+    let RunEnd::SignInFailed(message) = outcome.end else {
+        panic!("expected a refused login: {:?}", outcome.end);
     };
     assert!(message.contains("not logged in"), "{message}");
 

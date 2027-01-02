@@ -22,7 +22,9 @@
 //!    failed is thrown away; its changes are kept as a patch next to its log
 //!    first. An attempt whose agent finished but whose handoff was refused (or
 //!    missing) keeps its changes in the folder as unfinished work. Either way
-//!    the next attempt is told why the one before was not accepted.
+//!    the next attempt is told why the one before was not accepted. A lost
+//!    connection is no failed attempt: the work stays and the role tries again
+//!    after a pause ([`RECONNECT_PAUSES`]). A refused login is not tried again.
 //!
 //! The user can stop a run (see [`manual`]): after the running role's step, or at
 //! once, keeping the role's unfinished changes like a time limit does.
@@ -38,6 +40,7 @@ mod patch;
 mod protect;
 mod restore;
 mod role_note;
+mod role_run;
 mod size;
 mod stop;
 
@@ -53,28 +56,31 @@ pub use stop::{GitAfterRole, RunError, StopReason};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::config::{AgentKind, Config};
 use crate::git::{GitError, Repo};
 use crate::skills::Skills;
-use crate::task::agent::{AgentRunner, RunEnd};
-use crate::task::agent_stubs;
-use crate::task::ci_review::{hold_for_approval, Version};
+use crate::task::agent::AgentRunner;
 use crate::task::handoff::{Handoff, Role, Verdict};
 use crate::task::manifest::AgentFacts;
 use crate::task::saved_runs;
 use crate::task::stop_request::StopRequest;
 use crate::task::store::TaskStore;
 use crate::task::tripwire::Watched;
-use crate::task::{Stage, TaskState, WaitReason};
-use crate::text;
-use accept::{accept_inbox, Acceptance};
-use changes::{after_failure, check_changes, stop_at_limit, AfterFailure, RoleAt};
-use guard::Before;
-use job::{prepare_job, Earlier};
+use crate::task::{Stage, TaskState};
+use role_run::run_role;
 
 /// How many times one role may try before the harness gives up and asks the user.
 pub const ATTEMPTS_PER_ROLE: u32 = 2;
+
+/// How long a role waits before each new try after its agent lost the
+/// connection: a short break first, then time for a router to restart. These
+/// tries do not count as [`ATTEMPTS_PER_ROLE`]; after the last one the run stops.
+pub const RECONNECT_PAUSES: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(60)];
+
+/// The longest message of a failed agent shown to the user, in characters.
+const MAX_PROBLEM: usize = 500;
 
 /// A role's change bigger than this (one file, or the new files of one folder)
 /// is not committed. It is almost always build output or downloaded packages
@@ -187,130 +193,12 @@ pub async fn run_watching<A: AgentRunner>(
             return Ok(stop);
         }
 
-        // Before looking at git status: a block an unwatched run of Claude
-        // Code left in `info/exclude` would hide files from it.
-        agent_stubs::clear_stub_block(repo)?;
-        // Claude Code's empty stub files an earlier role left (for example
-        // after a stop by the tripwire) are not the user's changes. Files of
-        // recorded unfinished work stay: an empty one there is the role's.
-        agent_stubs::remove_leftover_stubs(repo, &changes::recorded_files(store))?;
-        // A limit stopped this role's last run in this round: its unfinished
-        // changes are still in the folder, exactly as recorded, and the agent
-        // continues from them. Any other change stops the run.
-        let mut resumed = changes::resumable(RoleAt::new(repo, store, state, role))?;
-        if resumed.is_none() {
-            let dirty = repo.changed_files()?;
-            if !dirty.is_empty() {
-                return Ok(StopReason::DirtyWorkingTree(dirty));
-            }
+        if let Some(stop) = run_role(repo, store, state, agent, setup).await? {
+            return Ok(stop);
         }
-
-        let mut problem = String::new();
-        let mut accepted = false;
-        // Failure logs the harness itself wrote during this role: they are not
-        // the agent's changes.
-        let mut failure_logs: Vec<PathBuf> = Vec::new();
-        for _ in 0..ATTEMPTS_PER_ROLE {
-            let before = Before::take(repo, setup.watched)?;
-            // From the second attempt on, the agent is told why the one
-            // before was not accepted, so it does not repeat the mistake.
-            let earlier = Earlier::new(resumed.as_deref(), &problem);
-            let (job, manifest) = prepare_job(repo, store, state, role, setup, earlier)?;
-            let outcome = agent.run(&job).await;
-            if let Some(stop) = before.check(repo, setup.watched, role)? {
-                return Ok(stop);
-            }
-            if let Some(stop) =
-                protect::put_back_protected(repo, store, state, role, &mut failure_logs)?
-            {
-                return Ok(stop);
-            }
-            match &outcome.end {
-                RunEnd::Succeeded => {}
-                RunEnd::UsageLimit | RunEnd::TimedOut(_) | RunEnd::StoppedByUser => {
-                    failure_logs.push(manual::save_stop_log(store, state, role, &outcome)?);
-                    let at = RoleAt::new(repo, store, state, role);
-                    let stop = stop_at_limit(at, &outcome.end, &failure_logs)?;
-                    // «Stop now»: the kept work is recorded; the task waits for the user.
-                    if stop == StopReason::WaitingForHuman(WaitReason::StoppedByUser(role)) {
-                        return manual::wait_for_user(repo, store, state, role);
-                    }
-                    return Ok(stop);
-                }
-                RunEnd::Failed(message) => {
-                    let log = store.save_failure_log(state.round, role, &outcome.log)?;
-                    problem = format!(
-                        "the agent failed: {} (full log: {})",
-                        text::safe_line(message, 500),
-                        log.display()
-                    );
-                    failure_logs.push(log);
-                    let at = RoleAt::new(repo, store, state, role);
-                    // A crash may have left broken work: it is thrown away,
-                    // unless it continues unfinished work.
-                    let keep = resumed.is_some();
-                    match after_failure(at, keep, &mut failure_logs, &mut problem)? {
-                        AfterFailure::Stop(stop) => return Ok(stop),
-                        AfterFailure::Retry(kept) => {
-                            resumed = kept;
-                            continue;
-                        }
-                    }
-                }
-            }
-            if let Some(stop) = check_changes(repo, role, &failure_logs)? {
-                return Ok(stop);
-            }
-            match accept_inbox(store, state, setup.fact_board())? {
-                Acceptance::Accepted { handoff, step_dir } => {
-                    store.save_log(&step_dir, &outcome.log)?;
-                    store.save_manifest(&step_dir, &manifest)?;
-                    // The unfinished work is now part of this step, and the
-                    // user's note for it is used up.
-                    changes::remove_record(store)?;
-                    role_note::remove(store)?;
-                    commit_step(repo, store, state, &handoff)?;
-                    accepted = true;
-                    step_done = true;
-                    break;
-                }
-                Acceptance::Refused(why) => {
-                    let log = store.save_failure_log(state.round, role, &outcome.log)?;
-                    problem = format!("{why} (full log: {})", log.display());
-                    failure_logs.push(log);
-                    let at = RoleAt::new(repo, store, state, role);
-                    // The agent finished its run; only its handoff was wrong
-                    // (for example the wrong round). Its work stays in the
-                    // folder, so the retry only has to fix the handoff.
-                    match after_failure(at, true, &mut failure_logs, &mut problem)? {
-                        AfterFailure::Stop(stop) => return Ok(stop),
-                        AfterFailure::Retry(kept) => resumed = kept,
-                    }
-                }
-            }
-        }
-        if !accepted {
-            commit_failure_logs(repo, &failure_logs, state, role, "failed")?;
-            return Ok(StopReason::RoleFailed { role, problem });
-        }
+        step_done = true;
     }
     Ok(StopReason::StepLimitReached)
-}
-
-/// Commits the accepted step with everything the role changed, and saves
-/// the task's records outside the working folder too (see [`saved_runs`]).
-/// Changed CI settings first make the task wait for the user, in the same commit.
-fn commit_step(
-    repo: &Repo,
-    store: &TaskStore,
-    state: &mut TaskState,
-    handoff: &Handoff,
-) -> Result<(), RunError> {
-    repo.stage_all()?;
-    hold_for_approval(repo, store, state, Version::Staged)?;
-    repo.commit_all(&commit_message(handoff))?;
-    saved_runs::save(repo, store.dir());
-    Ok(())
 }
 
 /// Commits only the failure logs (nothing an agent wrote), so the next run

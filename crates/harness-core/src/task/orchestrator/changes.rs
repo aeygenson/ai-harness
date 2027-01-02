@@ -20,13 +20,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::git::{is_harness, FileFingerprint, GitError, Repo};
 use crate::task::agent::RunEnd;
+use crate::task::agent_stubs;
 use crate::task::handoff::Role;
 use crate::task::permissions;
 use crate::task::store::{StoreError, TaskStore};
 use crate::task::{TaskState, WaitReason};
+use crate::text;
 
 use super::patch::save_failed_work;
-use super::{oversized_changes, RunError, StopReason, MAX_CHANGE_BYTES};
+use super::{oversized_changes, RunError, StopReason, MAX_CHANGE_BYTES, MAX_PROBLEM};
 
 /// The record of unfinished work, in the task's folder.
 const UNFINISHED_FILE: &str = "unfinished.json";
@@ -114,6 +116,37 @@ fn keep_unfinished(at: RoleAt, paths: &mut Vec<PathBuf>) -> Result<Vec<String>, 
         paths.push(path);
     }
     Ok(names)
+}
+
+/// The project folder before a role starts.
+pub(super) enum Folder {
+    /// The role may start; `Some` lists the unfinished work it continues from.
+    Ready(Option<Vec<String>>),
+    /// Uncommitted changes that are not the role's recorded work.
+    Dirty(Vec<String>),
+}
+
+/// Cleans up what an earlier run of Claude Code left, then says whether the
+/// role may start in the folder.
+pub(super) fn folder_for(at: RoleAt) -> Result<Folder, RunError> {
+    // Before looking at git status: a block an unwatched run of Claude
+    // Code left in `info/exclude` would hide files from it.
+    agent_stubs::clear_stub_block(at.repo)?;
+    // Claude Code's empty stub files an earlier role left (for example
+    // after a stop by the tripwire) are not the user's changes. Files of
+    // recorded unfinished work stay: an empty one there is the role's.
+    agent_stubs::remove_leftover_stubs(at.repo, &recorded_files(at.store))?;
+    // A limit stopped this role's last run in this round: its unfinished
+    // changes are still in the folder, exactly as recorded, and the agent
+    // continues from them. Any other change stops the run.
+    let resumed = resumable(at)?;
+    if resumed.is_none() {
+        let dirty = at.repo.changed_files()?;
+        if !dirty.is_empty() {
+            return Ok(Folder::Dirty(dirty));
+        }
+    }
+    Ok(Folder::Ready(resumed))
 }
 
 /// The changed files left by a limit for this role in this round, when the
@@ -204,7 +237,8 @@ pub(super) fn check_changes(
     Ok(None)
 }
 
-/// Stops the run after a limit (time or usage) or the user's «Stop now»: the
+/// Stops the run after a limit (time or usage), a refused login, a connection
+/// that did not come back or the user's «Stop now»: the
 /// role's work stays in the folder for the next run of this role, after the
 /// same checks as accepted work; only the harness's records are committed.
 /// Running again at once would hit the same limit, and throwing the work away
@@ -224,6 +258,20 @@ pub(super) fn stop_at_limit(
         RunEnd::StoppedByUser => (
             "stopped by the user",
             StopReason::WaitingForHuman(WaitReason::StoppedByUser(at.role)),
+        ),
+        RunEnd::Disconnected(message) => (
+            "stopped without a connection",
+            StopReason::Disconnected {
+                role: at.role,
+                problem: text::safe_line(message, MAX_PROBLEM),
+            },
+        ),
+        RunEnd::SignInFailed(message) => (
+            "stopped: not signed in",
+            StopReason::SignInFailed {
+                role: at.role,
+                problem: text::safe_line(message, MAX_PROBLEM),
+            },
         ),
         // Only the limits come here; a finished or failed run never does.
         RunEnd::TimedOut(_) | RunEnd::Succeeded | RunEnd::Failed(_) => {
@@ -256,7 +304,8 @@ pub(super) enum AfterFailure {
 }
 
 /// After an attempt that was not accepted. With `keep` (the attempt continued
-/// unfinished work, or the agent finished and only its handoff was refused)
+/// unfinished work, the connection was lost, or the agent finished and only its
+/// handoff was refused)
 /// the folder's changes stay, recorded as unfinished work (after the checks),
 /// and `problem` says so; the next attempt continues from them. Without
 /// `keep` the attempt is thrown away, after its changes are saved as a patch
@@ -281,6 +330,15 @@ pub(super) fn after_failure(
     }
     problem.push_str("; its unfinished work stays in the folder for the next run");
     Ok(AfterFailure::Retry(Some(files)))
+}
+
+/// After a lost connection: the work stays for the next try, as with `keep`
+/// in [`after_failure`]. The agent made no mistake, so it is told of none.
+pub(super) fn after_disconnect(
+    at: RoleAt,
+    failure_logs: &mut Vec<PathBuf>,
+) -> Result<AfterFailure, RunError> {
+    after_failure(at, true, failure_logs, &mut String::new())
 }
 
 /// Deletes the record of unfinished work, if there is one.

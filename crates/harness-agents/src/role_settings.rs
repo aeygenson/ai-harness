@@ -148,6 +148,7 @@ mod tests {
             prompt: String::new(),
             output_dir: PathBuf::from("/p/out"),
             stop: harness_core::task::stop_request::StopRequest::new(),
+            start_after: std::time::Duration::ZERO,
         }
     }
 

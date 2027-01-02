@@ -21,7 +21,10 @@ use harness_core::task::store::TaskStore;
 use harness_core::task::{TaskState, WaitReason, DEFAULT_MAX_ROUNDS};
 use harness_platform::stop::StopSignals;
 
-use crate::waiting::{ci_change_text, ci_change_waiting, stopped_by_user_text};
+use crate::waiting::{
+    ci_change_text, ci_change_waiting, disconnected_text, signed_out_text, stopped_by_user_text,
+    timed_out_text, usage_limit_text,
+};
 use crate::{open_repo, open_task};
 
 /// `harness task new`: creates the task folder and commits it. Refuses a
@@ -221,16 +224,10 @@ fn explain(stop: &StopReason, task_id: &str, suggested: Option<&AnswerTo>) -> St
         StopReason::WaitingForHuman(WaitReason::StoppedByUser(role)) => {
             stopped_by_user_text(*role, task_id)
         }
-        StopReason::UsageLimitReached(role) => format!(
-            "The subscription limit stopped the {role}. Its unfinished work is kept and comes \
-             back when you run again later:\n  harness run {task_id}"
-        ),
-        StopReason::TimedOut(role) => format!(
-            "The time limit (agent_timeout_minutes in harness.toml) stopped the {role}. Its \
-             unfinished work stays in the folder for the next run. If the step needs more time, raise \
-             the limit and commit harness.toml (any other uncommitted change stops the run), \
-             then:\n  harness run {task_id}"
-        ),
+        StopReason::UsageLimitReached(role) => usage_limit_text(*role, task_id),
+        StopReason::TimedOut(role) => timed_out_text(*role, task_id),
+        StopReason::Disconnected { role, problem } => disconnected_text(*role, problem, task_id),
+        StopReason::SignInFailed { role, problem } => signed_out_text(*role, problem, task_id),
         StopReason::RoleFailed { role, problem } => {
             format!("The {role} failed twice. Last problem:\n{problem}")
         }
@@ -401,6 +398,25 @@ mod tests {
             notes,
             restore: None,
         }
+    }
+
+    #[test]
+    fn a_lost_connection_or_login_says_what_to_do_next() {
+        let role = Role::Developer;
+        let lost = StopReason::Disconnected {
+            role,
+            problem: "no route".into(),
+        };
+        let signed_out = StopReason::SignInFailed {
+            role,
+            problem: "expired".into(),
+        };
+
+        let lost = explain(&lost, "task-001", None);
+        let signed_out = explain(&signed_out, "task-001", None);
+
+        assert!(lost.contains("no route") && lost.contains("harness run task-001"));
+        assert!(signed_out.contains("expired") && signed_out.contains("harness login"));
     }
 
     #[test]

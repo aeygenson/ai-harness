@@ -68,6 +68,7 @@ pub(super) async fn score(
         prompt: judge::prompt(session.frozen.role, max, &inbox),
         output_dir: inbox.clone(),
         stop: StopRequest::new(),
+        start_after: std::time::Duration::ZERO,
     };
     let outcome = agent.run(&job).await;
     if outcome.end != RunEnd::Succeeded {

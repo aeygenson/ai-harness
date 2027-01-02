@@ -183,10 +183,10 @@ async fn a_missing_login_is_shown_from_stderr() {
         .unwrap();
 
     match stop {
-        StopReason::RoleFailed { problem, .. } => {
+        StopReason::SignInFailed { problem, .. } => {
             assert!(problem.contains("authentication required"), "{problem}");
         }
-        other => panic!("expected RoleFailed, got {other:?}"),
+        other => panic!("expected SignInFailed, got {other:?}"),
     }
 }
 

@@ -53,7 +53,11 @@ pub(super) fn outcome(
         Turn::EmptyReply(why) | Turn::Broken(why) => (false, format!("{agent}: {why}")),
     };
     let end = process::run_end(done, message, &finished.stderr);
-    if let RunEnd::Failed(message) | RunEnd::TimedOut(message) = &end {
+    if let RunEnd::Failed(message)
+    | RunEnd::TimedOut(message)
+    | RunEnd::Disconnected(message)
+    | RunEnd::SignInFailed(message) = &end
+    {
         log.push_str(message);
         log.push('\n');
     }

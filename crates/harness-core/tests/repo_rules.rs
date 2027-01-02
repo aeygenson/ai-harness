@@ -24,7 +24,6 @@ const LONG_FILES: &[(&str, usize)] = &[
     ("crates/harness-tui/src/tabs/tasks/runner.rs", 373),
     ("crates/harness-tui/src/tabs/tasks/run.rs", 355),
     ("crates/harness-cli/src/tasks.rs", 347),
-    ("crates/harness-agents/src/adapters/mock.rs", 318),
     ("crates/harness-tui/src/app/mouse.rs", 316),
     ("crates/harness-core/src/plugins/ops/mod.rs", 303),
 ];

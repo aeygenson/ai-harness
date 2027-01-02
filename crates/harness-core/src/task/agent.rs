@@ -3,6 +3,7 @@
 
 use std::future::Future;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::task::handoff::Role;
 use crate::task::stop_request::StopRequest;
@@ -25,6 +26,9 @@ pub struct RoleJob {
     /// The user's «Stop now» while the agent works: the adapter stops the agent
     /// at once and reports [`RunEnd::StoppedByUser`].
     pub stop: StopRequest,
+    /// How long to wait before the agent starts: zero, except after a lost
+    /// connection. «Stop now» ends the wait.
+    pub start_after: Duration,
 }
 
 /// What happened when the agent ran. The handoff itself is read from `output_dir`.
@@ -48,6 +52,12 @@ pub enum RunEnd {
     TimedOut(String),
     /// The subscription's usage limit stopped the agent.
     UsageLimit,
+    /// The agent lost its connection to the model, or the model's server is
+    /// overloaded: one short line for the user. Trying again later can help.
+    Disconnected(String),
+    /// The model's server refused the agent's login: one short line for the
+    /// user. Trying again cannot help until the user signs in.
+    SignInFailed(String),
     /// The user pressed «Stop now»: the agent was stopped with everything it
     /// started. Its unfinished changes stay in the folder, as after a time limit.
     StoppedByUser,

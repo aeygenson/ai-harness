@@ -13,10 +13,12 @@ use harness_core::task::agent::{AgentOutcome, RunEnd};
 use harness_core::task::stop_request::StopRequest;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 
+mod ending;
 mod live_log;
 mod talk;
 mod time_limit;
 
+pub use ending::run_end;
 use live_log::send_live;
 pub use live_log::{note_live, set_live_log};
 pub use talk::{run_talking, AgentLines, AgentStdin};
@@ -182,7 +184,7 @@ fn start(
 /// Ends once the user has pressed «Stop now». The request is a plain shared
 /// value (it lives in `harness-core`, which has no `tokio`), so it is looked
 /// at again every [`STOP_CHECK_PAUSE`].
-async fn stop_now_pressed(stop: &StopRequest) {
+pub(crate) async fn stop_now_pressed(stop: &StopRequest) {
     while !stop.now() {
         tokio::time::sleep(STOP_CHECK_PAUSE).await;
     }
@@ -292,36 +294,6 @@ pub fn failed(mut log: String, message: String) -> AgentOutcome {
     AgentOutcome { end, log }
 }
 
-/// How a run that finished turned out. `done` says the agent did its work;
-/// otherwise `message` says why not, and a used-up subscription (seen in
-/// `message` or `stderr`) pauses the task instead of failing the role.
-pub fn run_end(done: bool, message: String, stderr: &str) -> RunEnd {
-    if done {
-        RunEnd::Succeeded
-    } else if looks_like_usage_limit(&format!("{message}\n{stderr}")) {
-        RunEnd::UsageLimit
-    } else {
-        RunEnd::Failed(message)
-    }
-}
-
-/// Agents report a used-up subscription only as text, so we look for the usual
-/// phrases. Pausing by mistake is harmless: the user just runs again.
-pub fn looks_like_usage_limit(text: &str) -> bool {
-    let text = text.to_lowercase();
-    [
-        "usage limit",
-        "hit your limit",
-        "limit reached",
-        "rate limit",
-        // Google: "You have exhausted your daily quota", RESOURCE_EXHAUSTED.
-        "exhausted your",
-        "resource_exhausted",
-    ]
-    .iter()
-    .any(|phrase| text.contains(phrase))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,18 +318,6 @@ mod tests {
         assert_eq!(stopped.end, RunEnd::StoppedByUser);
         assert!(stopped.log.contains("the agent was stopped"));
         assert!(timed_out.log.contains("60 s"));
-    }
-
-    #[test]
-    fn usage_limit_phrases_are_recognised() {
-        assert!(looks_like_usage_limit(
-            "Claude AI usage limit reached|1759000000"
-        ));
-        assert!(looks_like_usage_limit("You've hit your limit · resets 5pm"));
-        assert!(looks_like_usage_limit(
-            "AGY_ERROR: {\"status\":\"RESOURCE_EXHAUSTED\"}"
-        ));
-        assert!(!looks_like_usage_limit("All tests pass."));
     }
 
     /// Puts a fake agent doing what `script` says into `dir`.
