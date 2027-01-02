@@ -105,12 +105,38 @@ impl Repo {
         let out = self
             .git(&["diff", "--name-only", "-z", commit, "HEAD"])
             .ok()?;
-        Some(
-            out.split('\0')
-                .filter(|p| !p.is_empty())
-                .map(String::from)
-                .collect(),
-        )
+        Some(names(&out))
+    }
+
+    /// The files that differ between `commit` and the last commit, also added
+    /// and deleted ones. A renamed file counts under both its names.
+    pub(crate) fn committed_since(&self, commit: &str) -> Result<Vec<String>, GitError> {
+        self.changed_names(&[commit, "HEAD"])
+    }
+
+    /// Like [`Repo::committed_since`], but up to what is staged now.
+    pub(crate) fn staged_since(&self, commit: &str) -> Result<Vec<String>, GitError> {
+        self.changed_names(&["--cached", commit])
+    }
+
+    /// The names `git diff` gives for `what` to compare.
+    fn changed_names(&self, what: &[&str]) -> Result<Vec<String>, GitError> {
+        let mut args = vec!["diff", "--no-renames", "--no-ext-diff", "--name-only", "-z"];
+        args.extend(what);
+        args.push("--");
+        Ok(names(&self.git(&args)?))
+    }
+
+    /// Every file git keeps or has staged, in the whole repository, like
+    /// [`Repo::staged_since`] also when the project is a folder inside it.
+    pub(crate) fn tracked_files(&self) -> Result<Vec<String>, GitError> {
+        Ok(names(&self.git(&[
+            "ls-files",
+            "-z",
+            "--full-name",
+            "--",
+            ":/",
+        ])?))
     }
 
     /// Every file under `path` (relative to the project, with `/`) with the
@@ -158,6 +184,14 @@ impl Repo {
         let day = day.trim();
         (!day.is_empty()).then(|| day.to_string())
     }
+}
+
+/// The file names in git's `-z` output: each ends with a zero byte.
+fn names(out: &str) -> Vec<String> {
+    out.split('\0')
+        .filter(|name| !name.is_empty())
+        .map(String::from)
+        .collect()
 }
 
 #[cfg(test)]

@@ -243,8 +243,13 @@ impl TaskStore {
 
     /// The task description written by the user (`task.md`).
     pub fn description(&self) -> Result<String, StoreError> {
-        let path = self.dir.join(TASK_FILE);
+        let path = self.description_file();
         fs::read_to_string(&path).map_err(|e| io_error(&path, e))
+    }
+
+    /// Where the task description is (`task.md`).
+    pub(super) fn description_file(&self) -> PathBuf {
+        self.dir.join(TASK_FILE)
     }
 
     /// Empties the inbox and returns its path. An agent writes its
@@ -392,7 +397,7 @@ impl TaskStore {
 
     /// Saves the state safely: write a temporary file, then rename it.
     /// A rename is atomic, so a crash never leaves a half-written `state.json`.
-    fn save_state(&self, state: &TaskState) -> Result<(), StoreError> {
+    pub(super) fn save_state(&self, state: &TaskState) -> Result<(), StoreError> {
         let path = self.dir.join(STATE_FILE);
         let tmp = self.dir.join("state.json.tmp");
         fs::write(&tmp, to_json(&tmp, state)?).map_err(|e| io_error(&tmp, e))?;

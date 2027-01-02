@@ -201,7 +201,7 @@ pub fn name_matches(pattern: &str, name: &str) -> bool {
 
 /// The folder and file names of `path`. Git always writes `/`; an agent on
 /// Windows may write `\\` too.
-fn path_parts(path: &str) -> Vec<&str> {
+pub(super) fn path_parts(path: &str) -> Vec<&str> {
     path.split(['/', '\\']).filter(|p| !p.is_empty()).collect()
 }
 

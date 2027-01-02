@@ -227,6 +227,9 @@ runs/
                      # остановленная Лизой: {"waiting_for_human":{"stopped_by_lisa":"developer"}}
                      # ждёт приёмки Лизой: {"waiting_for_human":"accept_result"}
                      # новый подход архитектора: {"waiting_for_human":"approve_new_approach"},
+                     # одобрение изменений CI: {"waiting_for_human":{"approve_ci_change":"architect"}},
+                     # одобренный коммит и ждущие файлы — в "ci_review"; эту стадию не
+                     # прочитают версии харнесса до этого изменения
                      # счёт возвратов подряд: "rejected_in_a_row": {"tester": 2}
                      # возвраты кода к шагу: "restores": [{"kept_steps": 1, "done_steps": 3}]
     round-01/

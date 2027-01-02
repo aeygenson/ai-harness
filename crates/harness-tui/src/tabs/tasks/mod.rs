@@ -36,6 +36,7 @@ mod stop;
 mod tab;
 mod times;
 mod triage;
+mod waiting;
 
 pub(crate) use choice::Menu;
 pub(crate) use tab::{TasksTab, Zoom};

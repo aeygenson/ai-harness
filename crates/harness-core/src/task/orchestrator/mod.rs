@@ -16,7 +16,9 @@
 //!    checked against the role's permissions and against [`MAX_CHANGE_BYTES`],
 //!    so build output never lands in git.
 //! 3. If the role's work is accepted, everything is committed:
-//!    `task-001 round 2: tester (rejected) - ...`. An attempt whose agent
+//!    `task-001 round 2: tester (rejected) - ...`. If it changed settings of
+//!    CI, the task then waits for the user's approval (see
+//!    [`crate::task::ci_review`]). An attempt whose agent
 //!    failed is thrown away; its changes are kept as a patch next to its log
 //!    first. An attempt whose agent finished but whose handoff was refused (or
 //!    missing) keeps its changes in the folder as unfinished work. Either way
@@ -57,6 +59,7 @@ use crate::git::{GitError, Repo};
 use crate::skills::Skills;
 use crate::task::agent::{AgentRunner, RunEnd};
 use crate::task::agent_stubs;
+use crate::task::ci_review::{hold_for_approval, Version};
 use crate::task::handoff::{Handoff, Role, Verdict};
 use crate::task::manifest::AgentFacts;
 use crate::task::saved_runs;
@@ -266,7 +269,7 @@ pub async fn run_watching<A: AgentRunner>(
                     // user's note for it is used up.
                     changes::remove_record(store)?;
                     role_note::remove(store)?;
-                    commit_step(repo, store, &handoff)?;
+                    commit_step(repo, store, state, &handoff)?;
                     accepted = true;
                     step_done = true;
                     break;
@@ -296,7 +299,15 @@ pub async fn run_watching<A: AgentRunner>(
 
 /// Commits the accepted step with everything the role changed, and saves
 /// the task's records outside the working folder too (see [`saved_runs`]).
-fn commit_step(repo: &Repo, store: &TaskStore, handoff: &Handoff) -> Result<(), GitError> {
+/// Changed CI settings first make the task wait for the user, in the same commit.
+fn commit_step(
+    repo: &Repo,
+    store: &TaskStore,
+    state: &mut TaskState,
+    handoff: &Handoff,
+) -> Result<(), RunError> {
+    repo.stage_all()?;
+    hold_for_approval(repo, store, state, Version::Staged)?;
     repo.commit_all(&commit_message(handoff))?;
     saved_runs::save(repo, store.dir());
     Ok(())

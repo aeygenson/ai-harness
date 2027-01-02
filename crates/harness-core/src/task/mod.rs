@@ -15,13 +15,15 @@
 //! (what is going on in a project, for the main window's list), `saved_runs`
 //! (a copy of every task's records outside the working folder, so finished
 //! tasks stay visible after a branch switch), `board` (facts the roles keep
-//! for each other) and `rethink` (noticing a task
+//! for each other), `ci_review` (changes to CI settings wait for the user's
+//! approval) and `rethink` (noticing a task
 //! that loops, and the architect's new approach).
 
 pub mod agent;
 pub mod agent_stubs;
 pub mod board;
 pub mod branch;
+pub mod ci_review;
 pub mod commands;
 mod diff;
 pub mod facts;
@@ -49,6 +51,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::task::board::Restore;
+use crate::task::ci_review::CiReview;
 use crate::task::handoff::{Handoff, NextStep, Role, Verdict, SCHEMA_VERSION};
 use crate::task::pull_request::PullRequest;
 use crate::task::rethink::RejectionCount;
@@ -76,6 +79,11 @@ pub enum WaitReason {
     /// another approach (see [`rethink`]): the user accepts it (it goes to
     /// the architect, who rewrites the design) or sends the work on as before.
     ApproveNewApproach,
+    /// The work changed settings of CI, which needs the user's approval (see
+    /// [`ci_review`]). Approving sends the work where it was going: to the
+    /// role named here, or the task is done. In `state.json`:
+    /// `{"waiting_for_human":{"approve_ci_change":"architect"}}`.
+    ApproveCiChange(NextStep),
     /// The user stopped the run («Stop now» or «Stop after this step»). The
     /// role is the one that continues when they choose «Continue»: the
     /// stopped one, or the one that would have run next. In `state.json`:
@@ -128,6 +136,10 @@ pub struct TaskState {
     /// [`board`]); left out of `state.json` while it is empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restores: Vec<Restore>,
+    /// Which changes to CI settings the user approved and which wait for
+    /// them (see [`ci_review`]); left out of `state.json` while it is empty.
+    #[serde(default, skip_serializing_if = "CiReview::is_empty")]
+    pub ci_review: CiReview,
 }
 
 /// Why a handoff was refused. The task state is left unchanged.
@@ -252,6 +264,7 @@ impl TaskState {
             pull_request: None,
             rejected_in_a_row: RejectionCount::default(),
             restores: vec![],
+            ci_review: CiReview::default(),
         }
     }
 
@@ -317,6 +330,8 @@ impl TaskState {
             });
         }
 
+        // Whoever acts next: no files wait any more, or they are listed anew.
+        self.ci_review.waiting_files.clear();
         let job_before = self.architect_job;
         self.architect_job = self.next_architect_job(handoff);
         self.count_for_rethink(handoff);

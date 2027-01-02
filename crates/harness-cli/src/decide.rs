@@ -12,6 +12,7 @@ use harness_core::task::store::TaskStore;
 use harness_core::task::{Stage, WaitReason, DEFAULT_MAX_ROUNDS};
 
 use crate::tasks::enter_task;
+use crate::waiting::ci_change_waiting;
 use crate::{open_repo, open_task};
 
 /// The user's decision as `harness approve` and `harness reject` take it.
@@ -29,7 +30,8 @@ pub(crate) struct Decision<'a> {
 /// `harness approve` / `harness reject`: writes the user's decision as a handoff
 /// from the role `human`. Without `--to`, approved work goes where the task's
 /// workflow says (a design goes to the developer), a result waiting for the
-/// user's acceptance is finished, and a role that asked for help gets the
+/// user's acceptance is finished, approved changes to CI settings go on where
+/// they were going (refused ones go back to the developer), and a role that asked for help gets the
 /// task back. With `--restore` the code outside `.harness/` is first made as
 /// it was after that step, with its own commit.
 pub(crate) fn decide(project: &Path, task_id: &str, decision: Decision<'_>) -> Result<()> {
@@ -73,6 +75,13 @@ pub(crate) fn decide(project: &Path, task_id: &str, decision: Decision<'_>) -> R
             Stage::WaitingForHuman(
                 WaitReason::RoleAskedForHelp(role) | WaitReason::StoppedByUser(role),
             ) => NextStep::To(role),
+            // Only the developer can take a refused change back.
+            Stage::WaitingForHuman(WaitReason::ApproveCiChange(_))
+                if verdict == Verdict::Rejected =>
+            {
+                NextStep::To(Role::Developer)
+            }
+            Stage::WaitingForHuman(WaitReason::ApproveCiChange(next)) => next,
             Stage::WaitingForHuman(WaitReason::RoundLimitReached)
             | Stage::Working(_)
             | Stage::Done => bail!("say who continues with --to <role|done>"),
@@ -109,7 +118,9 @@ pub(crate) fn decide(project: &Path, task_id: &str, decision: Decision<'_>) -> R
             state.round, state.max_rounds
         );
     }
-    if state.stage == Stage::Done {
+    if let Some(text) = ci_change_waiting(&state) {
+        println!("Saved, but one approval is needed before {task_id} goes on.\n{text}");
+    } else if state.stage == Stage::Done {
         println!("Saved. {task_id} is done.");
     } else {
         println!("Saved. Next: harness run {task_id}");
@@ -194,5 +205,45 @@ mod tests {
         );
         assert!(repo.runs_dir().join("task-001/role-note.json").exists());
         assert_eq!(repo.changed_files().unwrap(), Vec::<String>::new());
+    }
+
+    /// `task-001` with a committed workflow that waits for the user's approval.
+    fn ci_waiting(dir: &Path) -> Repo {
+        let repo = Repo::init(dir).unwrap();
+        init(dir).unwrap();
+        new_task(dir, "task-001", "Build a parser", false).unwrap();
+        std::fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+        std::fs::write(dir.join(".github/workflows/ci.yml"), "on: push\n").unwrap();
+        let (store, mut state) = open_task(&repo, "task-001").unwrap();
+        let reason = WaitReason::ApproveCiChange(NextStep::To(Role::Architect));
+        store
+            .save_stage(&mut state, Stage::WaitingForHuman(reason))
+            .unwrap();
+        repo.commit_all("ci changed").unwrap();
+        repo
+    }
+
+    #[test]
+    fn ci_changes_go_on_when_approved_and_back_to_the_developer_when_rejected() {
+        for (verdict, role) in [
+            (Verdict::Approved, Role::Architect),
+            (Verdict::Rejected, Role::Developer),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let repo = ci_waiting(dir.path());
+            let decision = Decision {
+                verdict,
+                to: None,
+                notes: "",
+                restore: None,
+            };
+
+            decide(dir.path(), "task-001", decision).unwrap();
+
+            let (_, state) = open_task(&repo, "task-001").unwrap();
+            assert_eq!(state.stage, Stage::Working(role));
+            let approved = state.ci_review.approved_commit.is_some();
+            assert_eq!(approved, verdict == Verdict::Approved);
+        }
     }
 }

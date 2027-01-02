@@ -500,6 +500,38 @@ fn a_result_the_user_does_not_accept_goes_back_rejected() {
     assert!(state.round > 1, "{state:?}");
 }
 
+#[test]
+fn finishing_with_unapproved_ci_changes_asks_about_them_first() {
+    use harness_core::task::{Stage, WaitReason};
+    let env = Env::new();
+    let (root, mut app) = empty_project(&env);
+    task_waiting_for_acceptance(&root);
+    fs::create_dir_all(root.join(".github/workflows")).unwrap();
+    fs::write(root.join(".github/workflows/ci.yml"), "on: push\n").unwrap();
+    Repo::open(&root).unwrap().commit_all("ci changed").unwrap();
+    key(&mut app, KeyCode::F(5));
+
+    click(&mut app, "Write here");
+    type_text(&mut app, "Works");
+    send(&mut app);
+    wait(&mut app);
+
+    // Not done yet: the screen names the file and offers the approval.
+    let reason = WaitReason::ApproveCiChange(NextStep::Done);
+    assert_eq!(stage(&app), Stage::WaitingForHuman(reason));
+    let (message, problem) = shown(&app);
+    assert!(!problem && message.contains("not done yet"), "{message}");
+    let text = screen(&mut app);
+    assert!(text.contains("approve changes to CI: .github/"), "{text}");
+    assert!(text.contains(" To: Approve and finish ▾ "), "{text}");
+
+    click(&mut app, "Write here");
+    type_text(&mut app, "Works");
+    send(&mut app);
+    wait(&mut app);
+    assert_eq!(stage(&app), Stage::Done);
+}
+
 /// A task whose final review left a live check to the user.
 fn task_waiting_for_acceptance(root: &Path) -> TaskStore {
     let repo = Repo::open(root).unwrap();

@@ -6,12 +6,14 @@ use super::restore::step_label;
 use super::{commit_message, RunError};
 use crate::git::Repo;
 use crate::task::board::Restore;
-use crate::task::handoff::{Handoff, NextStep, Role, Verdict};
+use crate::task::ci_review::{hold_for_approval, Version};
+use crate::task::handoff::{Handoff, NextStep, Role, Verdict, MAX_TEXT_CHARS};
 use crate::task::rethink::DEFAULT_RETHINK_NOTE;
 use crate::task::routes::ArchitectJob;
 use crate::task::saved_runs;
-use crate::task::store::{StoreError, TaskStore};
+use crate::task::store::{Step, StoreError, TaskStore};
 use crate::task::{Stage, TaskState, WaitReason, DEFAULT_MAX_ROUNDS};
+use crate::text::safe_line;
 
 /// What the user decided on a waiting task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,9 +52,10 @@ pub fn ask_for_rethink(
         return Err(RunError::NotWaiting);
     };
     let verdict = match reason {
-        WaitReason::ApproveDesign | WaitReason::AcceptResult | WaitReason::ApproveNewApproach => {
-            Verdict::Rejected
-        }
+        WaitReason::ApproveDesign
+        | WaitReason::AcceptResult
+        | WaitReason::ApproveNewApproach
+        | WaitReason::ApproveCiChange(_) => Verdict::Rejected,
         WaitReason::RoleAskedForHelp(_)
         | WaitReason::RoundLimitReached
         | WaitReason::StoppedByUser(_) => Verdict::Approved,
@@ -100,6 +103,11 @@ pub fn ask_for_rethink(
 /// Finishing the task is refused ([`RunError::UnfinishedWork`]) while the
 /// unfinished work a limit or «Stop now» left is still uncommitted: it
 /// would be left behind in the folder of a finished task.
+///
+/// Approving changes to CI settings that wait for the user covers them as they
+/// are now. A decision elsewhere that finishes the task, or sends the work on
+/// past the developer, while such changes are not approved is saved, but the
+/// task then waits for that approval first (see [`crate::task::ci_review`]).
 pub fn record_human_decision(
     repo: &Repo,
     store: &TaskStore,
@@ -118,6 +126,11 @@ pub fn record_human_decision(
             return Err(RunError::UnfinishedWork { files });
         }
     }
+    // A refusal replaces the decision it held up, so only an approval carries it on.
+    let held = match verdict {
+        Verdict::Approved => held_decision(store, state)?,
+        Verdict::Rejected | Verdict::NeedsHuman => None,
+    };
     // The summary is the first line of the user's own notes.
     let summary = notes
         .lines()
@@ -125,6 +138,10 @@ pub fn record_human_decision(
         .filter(|line| !line.trim().is_empty())
         .unwrap_or("The user's decision")
         .to_string();
+    let summary = match &held {
+        Some(held) => with_held_summary(summary, &held.handoff.summary),
+        None => summary,
+    };
     let issues = if verdict == Verdict::Rejected {
         vec![crate::task::handoff::Issue {
             severity: crate::task::handoff::Severity::Medium,
@@ -148,7 +165,24 @@ pub fn record_human_decision(
         answer_to: None,
         board: vec![],
     };
+    let notes = match &held {
+        Some(held) => format!("{notes}\n\n{BEFORE_APPROVAL}\n\n{}", held.notes),
+        None => notes.to_string(),
+    };
+    let notes = notes.as_str();
     let old_restores = state.restores.clone();
+    let old_ci_review = state.ci_review.clone();
+    // Read before the code is restored: only what the user saw is approved,
+    // not the older CI settings a restore may bring back.
+    let on_ci_change = matches!(
+        state.stage,
+        Stage::WaitingForHuman(WaitReason::ApproveCiChange(_))
+    );
+    let approved_ci = if on_ci_change && verdict == Verdict::Approved {
+        repo.head()?
+    } else {
+        None
+    };
     let notes = match restore_to {
         Some(step_dir) => {
             // Check the decision on a copy first: a refused one (a wrong
@@ -170,18 +204,54 @@ pub fn record_human_decision(
         None => notes.to_string(),
     };
     let notes = notes.as_str();
+    if let Some(commit) = approved_ci {
+        state.ci_review.approved_commit = Some(commit);
+    }
     let step_dir = match store.record(state, &handoff, notes) {
         Ok(step_dir) => step_dir,
         Err(e) => {
             // A refused decision leaves the state as it was.
             state.restores = old_restores;
+            state.ci_review = old_ci_review;
             return Err(e.into());
         }
     };
+    // A refused CI change goes where the user sent it, without the same question again.
+    if !(on_ci_change && verdict == Verdict::Rejected) {
+        hold_for_approval(repo, store, state, Version::Committed)?;
+    }
     // Commit only the task folder: code the user changed themselves is theirs to commit.
     repo.commit_paths(&[store.dir()], &commit_message(&handoff))?;
     saved_runs::save(repo, store.dir());
     Ok(step_dir)
+}
+
+/// What stands before a decision the question about CI came after.
+const BEFORE_APPROVAL: &str = "The user's decision just before this one, still to follow:";
+
+/// The user's own decision that the question about CI settings held up. The
+/// next role's prompt shows only the last handoff, so the answer to that
+/// question must carry it on. `None` when a role's step raised the question.
+fn held_decision(store: &TaskStore, state: &TaskState) -> Result<Option<Step>, StoreError> {
+    if !matches!(
+        state.stage,
+        Stage::WaitingForHuman(WaitReason::ApproveCiChange(_))
+    ) {
+        return Ok(None);
+    }
+    let last = store.steps()?.pop();
+    Ok(last.filter(|step| step.handoff.role == Role::Human))
+}
+
+/// `summary` with the start of the `held` decision's, within a summary's limit.
+fn with_held_summary(summary: String, held: &str) -> String {
+    let used = summary.chars().count() + BEFORE_APPROVAL.len() + " ( )".len();
+    // `safe_line` may add a `…` to a text it cuts.
+    let room = MAX_TEXT_CHARS.saturating_sub(used + 1);
+    if room == 0 {
+        return summary;
+    }
+    format!("{summary} ({BEFORE_APPROVAL} {})", safe_line(held, room))
 }
 
 /// Which steps a restore to `step_dir` undoes, for the fact board; `None`

@@ -55,6 +55,9 @@ You implement the approved design; you do not change it.
      system-wide: finish with `needs_human` and name it.
 4. Smallest change that does the job: match the project's style, reuse what
    exists, no unrelated refactoring, renaming or reformatting.
+   - Settings of CI (`.github/workflows/`, `.gitlab-ci.yml`, `Jenkinsfile` …):
+     change them only when the task needs it, and say in notes.md what
+     changes and why. The harness stops and asks the user to approve it.
 5. Keep what already works: do not weaken or delete existing tests or checks
    to make yours pass.
 6. Tests next to the code you change. A test must really go through the code

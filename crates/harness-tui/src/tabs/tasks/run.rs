@@ -6,12 +6,13 @@ use anyhow::Result;
 
 use harness_core::task::handoff::{NextStep, Role, Verdict};
 use harness_core::task::orchestrator::{self, GitAfterRole, StopReason};
-use harness_core::task::{Stage, WaitReason};
+use harness_core::task::Stage;
 
 use super::choice::{Choice, MORE_ROUNDS};
 use super::github::github_text;
 use super::steps::{asks_about_design, sized_list};
 use super::tab::{Focus, TasksTab};
+use super::waiting::{rejects, waiting_text};
 use crate::tabs::tasks::labels::stage_label;
 use crate::tabs::tasks::runner::{Builder, Outcome, Request, Running};
 use crate::ui::i18n::I18n;
@@ -186,29 +187,6 @@ impl TasksTab {
     }
 }
 
-/// The message when the task waits for the user, for `reason`.
-fn waiting_text(reason: WaitReason, task: &str, tr: &I18n) -> Message {
-    // `tr.f` takes `&dyn Display`; a `&str` is unsized behind it, a `&&str` is not.
-    let task = &task;
-    let role = |role: Role| role.as_str();
-    match reason {
-        WaitReason::ApproveDesign => Message::info(tr.f("tasks.stop_design", &[("task", task)])),
-        WaitReason::AcceptResult => Message::info(tr.f("tasks.stop_accept", &[("task", task)])),
-        WaitReason::RoleAskedForHelp(r) => {
-            Message::info(tr.f("tasks.stop_help", &[("task", task), ("role", &role(r))]))
-        }
-        WaitReason::RoundLimitReached => {
-            Message::error(tr.f("tasks.stop_rounds", &[("task", task)]))
-        }
-        WaitReason::ApproveNewApproach => {
-            Message::info(tr.f("tasks.stop_rethink", &[("task", task)]))
-        }
-        WaitReason::StoppedByUser(r) => {
-            Message::info(tr.f("tasks.stop_by_user", &[("task", task), ("role", &role(r))]))
-        }
-    }
-}
-
 /// «Continue»: runs the task again. Typed text on a task still with a
 /// role is that role's note for its next run (saved first); a role the user
 /// stopped takes a note as a decision instead, through its own name in «To».
@@ -231,17 +209,6 @@ fn continue_request(
         Stage::WaitingForHuman(_) | Stage::Done => {
             Err(tr.f("tasks.note_needs_role", &[("role", &role)]))
         }
-    }
-}
-
-/// Does sending the work to `role` at `stage` reject it? Sending the design
-/// back to the architect does, and so does sending a result the user did not
-/// accept to any role.
-fn rejects(stage: Stage, role: Role) -> bool {
-    match stage {
-        Stage::WaitingForHuman(WaitReason::ApproveDesign) => role == Role::Architect,
-        Stage::WaitingForHuman(WaitReason::AcceptResult) => true,
-        _ => false,
     }
 }
 

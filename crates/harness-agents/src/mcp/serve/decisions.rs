@@ -94,6 +94,8 @@ fn record(opened: Opened, ask: Decide<'_>) -> Result<String, String> {
     let rejected = match reason {
         WaitReason::ApproveDesign => role == Role::Architect,
         WaitReason::AcceptResult => true,
+        // Approved only by letting the work go on where it was going.
+        WaitReason::ApproveCiChange(next) => next != NextStep::To(role),
         // To the architect accepts a new approach; to another role goes on as before.
         WaitReason::RoleAskedForHelp(_)
         | WaitReason::RoundLimitReached
@@ -131,6 +133,14 @@ fn record(opened: Opened, ask: Decide<'_>) -> Result<String, String> {
     };
     orchestrator::record_human_decision(&repo, &store, &mut state, decision)
         .map_err(|e| e.to_string())?;
+    if !state.ci_review.waiting_files.is_empty() {
+        return Ok(format!(
+            "Saved, but {} now waits for the user's approval of changes to CI settings ({}). \
+             Show them the change, then call decide again with what they say.",
+            ask.task,
+            state.ci_review.waiting_files.join(", ")
+        ));
+    }
     let what = if rejected {
         "sent back to"
     } else {
@@ -207,6 +217,14 @@ pub(super) fn finish_task(
         };
         orchestrator::record_human_decision(&repo, &store, &mut state, decision)
             .map_err(|e| e.to_string())?;
+        if state.stage != Stage::Done {
+            return Ok(format!(
+                "Saved, but {task} is not done yet: it changes settings of CI the user has not \
+                 approved ({}). Show them the change; once they approve it, call finish_task \
+                 again with their words.",
+                state.ci_review.waiting_files.join(", ")
+            ));
+        }
         Ok(format!(
             "{task} is done. In a project on GitHub, start_run sends it as a pull request."
         ))
@@ -284,7 +302,9 @@ fn usual_role(reason: WaitReason, store: &TaskStore, state: &TaskState) -> Resul
         WaitReason::ApproveDesign => Ok(state.workflow.after_approval()),
         // Accepting the new approach: the architect rewrites the design along it.
         WaitReason::ApproveNewApproach => Ok(Role::Architect),
-        WaitReason::StoppedByUser(role) => Ok(role),
+        WaitReason::StoppedByUser(role) | WaitReason::ApproveCiChange(NextStep::To(role)) => {
+            Ok(role)
+        }
         WaitReason::RoleAskedForHelp(asked) => {
             let history = store.history().map_err(|e| e.to_string())?;
             let suggested = history
@@ -297,7 +317,7 @@ fn usual_role(reason: WaitReason, store: &TaskStore, state: &TaskState) -> Resul
             }
         }
         WaitReason::RoundLimitReached => give_to("say who continues with 5 more rounds"),
-        WaitReason::AcceptResult => {
+        WaitReason::AcceptResult | WaitReason::ApproveCiChange(NextStep::Done) => {
             give_to("say who gets the result back, or finish the task with finish_task")
         }
     }
@@ -608,6 +628,54 @@ mod tests {
 
         finish_task(dir.path(), "task-001", seen(1, DESIGN), "Good enough, done").unwrap();
 
+        assert_eq!(state(&repo).1.stage, Stage::Done);
+    }
+
+    /// The developer changed CI settings; the work was going to the architect.
+    const CI: &str = "waiting: approve changes to CI";
+
+    /// `task-001` waits for the approval of a workflow that is committed.
+    fn ci_waiting(next: NextStep) -> (tempfile::TempDir, Repo) {
+        let (dir, repo) = design_waiting();
+        let folder = dir.path().join(".github/workflows");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("ci.yml"), "on: push\n").unwrap();
+        move_to(
+            &repo,
+            Stage::WaitingForHuman(WaitReason::ApproveCiChange(next)),
+        );
+        (dir, repo)
+    }
+
+    #[test]
+    fn changes_to_ci_are_approved_by_default_and_refused_to_the_developer() {
+        let (dir, repo) = ci_waiting(NextStep::To(Role::Architect));
+        decide(dir.path(), ask(seen(1, CI), None, "Ok")).unwrap();
+        let (_, approved) = state(&repo);
+        assert_eq!(approved.stage, Stage::Working(Role::Architect));
+        assert!(approved.ci_review.approved_commit.is_some());
+
+        let (dir, repo) = ci_waiting(NextStep::To(Role::Architect));
+        decide(dir.path(), ask(seen(1, CI), Some("developer"), "Remove it")).unwrap();
+        let (store, refused) = state(&repo);
+        assert_eq!(refused.stage, Stage::Working(Role::Developer));
+        assert_eq!(refused.ci_review.approved_commit, None);
+        let last = store.steps().unwrap().pop().unwrap();
+        assert_eq!(last.handoff.verdict, Verdict::Rejected);
+    }
+
+    #[test]
+    fn finishing_with_ci_changes_nobody_approved_asks_about_them_first() {
+        let (dir, repo) = ci_waiting(NextStep::Done);
+        move_to(&repo, Stage::WaitingForHuman(WaitReason::AcceptResult));
+        let accept = seen(1, "waiting: accept the result");
+
+        let first = finish_task(dir.path(), "task-001", accept, "Accepted").unwrap();
+        let second = finish_task(dir.path(), "task-001", seen(2, CI), "CI is fine").unwrap();
+
+        assert!(first.contains("not done yet"), "{first}");
+        assert!(first.contains(".github/workflows/ci.yml"), "{first}");
+        assert!(second.contains("is done"), "{second}");
         assert_eq!(state(&repo).1.stage, Stage::Done);
     }
 }

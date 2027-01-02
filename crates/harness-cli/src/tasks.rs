@@ -21,6 +21,7 @@ use harness_core::task::store::TaskStore;
 use harness_core::task::{TaskState, WaitReason, DEFAULT_MAX_ROUNDS};
 use harness_platform::stop::StopSignals;
 
+use crate::waiting::{ci_change_text, ci_change_waiting, stopped_by_user_text};
 use crate::{open_repo, open_task};
 
 /// `harness task new`: creates the task folder and commits it. Refuses a
@@ -108,7 +109,9 @@ pub(crate) async fn run(project: &Path, task_id: &str) -> Result<()> {
     };
     let stop = orchestrator::run_project(&repo, &store, &mut state, &agent, project).await?;
     let suggested = suggestion(&store, &state, &stop);
-    println!("{}", explain(&stop, task_id, suggested.as_ref()));
+    let text =
+        ci_change_waiting(&state).unwrap_or_else(|| explain(&stop, task_id, suggested.as_ref()));
+    println!("{text}");
     if stop == StopReason::Done {
         // Running a done task again sends it again: the way to retry after a
         // failed push.
@@ -212,6 +215,9 @@ fn explain(stop: &StopReason, task_id: &str, suggested: Option<&AnswerTo>) -> St
              or go on the old way:   harness approve {task_id} --to <role> --notes \"...\"\n\
              or ask for another proposal:   harness rethink {task_id} --notes \"...\""
         ),
+        StopReason::WaitingForHuman(WaitReason::ApproveCiChange(next)) => {
+            ci_change_text(*next, task_id)
+        }
         StopReason::WaitingForHuman(WaitReason::StoppedByUser(role)) => {
             stopped_by_user_text(*role, task_id)
         }
@@ -280,16 +286,6 @@ fn explain(stop: &StopReason, task_id: &str, suggested: Option<&AnswerTo>) -> St
              again, check the project changes, which are left uncommitted."
         ),
     }
-}
-
-/// What to say about a task the user stopped, with `role` the one that continues.
-fn stopped_by_user_text(role: Role, task_id: &str) -> String {
-    format!(
-        "You stopped {task_id}; the {role} continues next. Its unfinished changes, if any, \
-         stay in the folder for it. Continue with:\n  harness run {task_id}\n\
-         or give it a note first:\n  harness approve {task_id} --notes \"...\"\n\
-         A note to another role (--to) needs those changes committed or removed first."
-    )
 }
 
 /// What `StopReason::HiddenChanges` says: git's files that were put back or
