@@ -1,5 +1,6 @@
-//! What the user can do with a waiting task: a task they stopped, and one whose
-//! changes to CI settings need their approval.
+//! What the user can do with a task that waits: one they stopped, one whose changes
+//! to CI settings need their approval, and one a limit, a lost connection or a
+//! refused login stopped.
 
 use harness_core::task::handoff::{NextStep, Role};
 use harness_core::task::{Stage, TaskState, WaitReason};
@@ -42,6 +43,41 @@ pub(crate) fn ci_change_waiting(state: &TaskState) -> Option<String> {
         state.ci_review.waiting_files.join("\n  "),
         ci_change_text(next, &state.task_id)
     ))
+}
+
+/// The role the subscription's limit stopped, and how to go on later.
+pub(crate) fn usage_limit_text(role: Role, task_id: &str) -> String {
+    format!(
+        "The subscription limit stopped the {role}. Its unfinished work is kept and comes \
+         back when you run again later:\n  harness run {task_id}"
+    )
+}
+
+/// The role the time limit stopped, and how to give it more time.
+pub(crate) fn timed_out_text(role: Role, task_id: &str) -> String {
+    format!(
+        "The time limit (agent_timeout_minutes in harness.toml) stopped the {role}. Its \
+         unfinished work stays in the folder for the next run. If the step needs more time, raise \
+         the limit and commit harness.toml (any other uncommitted change stops the run), \
+         then:\n  harness run {task_id}"
+    )
+}
+
+/// The role whose agent lost the connection for good; `problem` is the agent's message.
+pub(crate) fn disconnected_text(role: Role, problem: &str, task_id: &str) -> String {
+    format!(
+        "The {role} could not reach its model, also after a pause: {problem}\n\
+         Its unfinished work is kept. When the connection is back:\n  harness run {task_id}"
+    )
+}
+
+/// The role whose agent is not signed in; `problem` is the agent's message.
+pub(crate) fn signed_out_text(role: Role, problem: &str, task_id: &str) -> String {
+    format!(
+        "The {role}'s agent is not signed in: {problem}\n\
+         Its unfinished work is kept. Sign in with `harness login <agent>` or on the TUI's \
+         Agents tab, then:\n  harness run {task_id}"
+    )
 }
 
 #[cfg(test)]

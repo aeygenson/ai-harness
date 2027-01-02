@@ -65,6 +65,7 @@ impl Setup {
             prompt: "Design a parser".into(),
             output_dir: self.project.join("out"),
             stop: StopRequest::new(),
+            start_after: std::time::Duration::ZERO,
         }
     }
 }

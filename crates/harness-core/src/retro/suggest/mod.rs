@@ -192,6 +192,7 @@ pub async fn suggest<A: AgentRunner>(
         output_dir: inbox.clone(),
         // The retrospective has no stop buttons: nobody asks it to stop.
         stop: StopRequest::new(),
+        start_after: std::time::Duration::ZERO,
     };
     let head = repo.head()?;
     let branch = repo.current_branch()?;
@@ -279,7 +280,10 @@ fn run_error(end: &RunEnd) -> Option<SuggestError> {
         RunEnd::UsageLimit => Some(SuggestError::AgentFailed(
             "the usage limit was reached".to_string(),
         )),
-        RunEnd::Failed(message) | RunEnd::TimedOut(message) => {
+        RunEnd::Failed(message)
+        | RunEnd::TimedOut(message)
+        | RunEnd::Disconnected(message)
+        | RunEnd::SignInFailed(message) => {
             Some(SuggestError::AgentFailed(text::safe_line(message, 500)))
         }
         RunEnd::StoppedByUser => Some(SuggestError::AgentFailed(

@@ -192,6 +192,7 @@ mod tests {
             prompt: "do it".into(),
             output_dir: PathBuf::from("/p/out"),
             stop: harness_core::task::stop_request::StopRequest::new(),
+            start_after: std::time::Duration::ZERO,
         };
 
         let command = gemini.command(&job, Path::new("/home-tmp"));

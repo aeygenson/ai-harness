@@ -1,5 +1,7 @@
 //! Getting a role's job ready: its prompt, and the manifest saved with the step.
 
+use std::time::Duration;
+
 use crate::git::Repo;
 use crate::task::agent::RoleJob;
 use crate::task::board::Board;
@@ -21,15 +23,18 @@ pub(super) struct Earlier<'a> {
     pub resumed: Option<&'a [String]>,
     /// Why the previous attempt in this run was not accepted.
     pub retry_reason: Option<&'a str>,
+    /// How long to wait first (after a lost connection).
+    pub pause: Duration,
 }
 
 impl<'a> Earlier<'a> {
     /// What an attempt gets: the resumed files, and `problem` of the attempt
     /// before (empty on the first attempt, so then no reason is given).
-    pub(super) fn new(resumed: Option<&'a [String]>, problem: &'a str) -> Self {
+    pub(super) fn new(resumed: Option<&'a [String]>, problem: &'a str, pause: Duration) -> Self {
         Self {
             resumed,
             retry_reason: (!problem.is_empty()).then_some(problem),
+            pause,
         }
     }
 }
@@ -76,6 +81,7 @@ pub(super) fn prepare_job(
         prompt,
         output_dir,
         stop: setup.stop.clone(),
+        start_after: earlier.pause,
     };
     Ok((job, manifest))
 }

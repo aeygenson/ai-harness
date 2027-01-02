@@ -18,6 +18,24 @@ pub enum StopReason {
     /// The subscription's usage limit stopped this role; run again later.
     /// Its unfinished changes stay in the folder for the next run.
     UsageLimitReached(Role),
+    /// The agent could not reach its model, also after the pauses in
+    /// [`RECONNECT_PAUSES`](super::RECONNECT_PAUSES). The role's unfinished
+    /// changes stay in the folder for the next run.
+    Disconnected {
+        /// The role whose agent lost the connection.
+        role: Role,
+        /// What the agent said, ready to show to the user.
+        problem: String,
+    },
+    /// The model's server refused the agent's login; it is not tried again
+    /// until the user signs in. The role's unfinished changes stay in the
+    /// folder for the next run.
+    SignInFailed {
+        /// The role whose agent could not sign in.
+        role: Role,
+        /// What the agent said, ready to show to the user.
+        problem: String,
+    },
     /// The time limit (`agent_timeout_minutes`) stopped this role. Its
     /// unfinished changes stay in the folder for the next run; the user can raise
     /// the limit first.

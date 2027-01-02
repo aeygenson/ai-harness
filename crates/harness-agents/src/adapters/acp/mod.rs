@@ -95,7 +95,11 @@ pub(crate) async fn run_role(
     // The notes (a refused tool's title) and the agent's error text come from
     // the agent too, so they get the same hiding.
     result.log = secret::hide(&result.log, &secrets);
-    if let RunEnd::Failed(message) | RunEnd::TimedOut(message) = &mut result.end {
+    if let RunEnd::Failed(message)
+    | RunEnd::TimedOut(message)
+    | RunEnd::Disconnected(message)
+    | RunEnd::SignInFailed(message) = &mut result.end
+    {
         *message = secret::hide(message, &secrets);
     }
     result

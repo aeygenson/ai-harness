@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::process::Command;
+use std::time::Duration;
 
 use harness_agents::{MockAgent, MockStep};
 use harness_core::git::Repo;
@@ -16,7 +17,7 @@ use harness_core::task::handoff::{Handoff, NextStep, Role, Verdict};
 use harness_core::task::manifest::AgentFacts;
 use harness_core::task::orchestrator::{
     self, create_task, note_for_role, record_human_decision, GitAfterRole, HumanDecision, RunSetup,
-    StopReason, ATTEMPTS_PER_ROLE, MAX_CHANGE_BYTES,
+    StopReason, ATTEMPTS_PER_ROLE, MAX_CHANGE_BYTES, RECONNECT_PAUSES,
 };
 use harness_core::task::scenario::Workflow;
 use harness_core::task::stop_request::StopRequest;
@@ -325,6 +326,94 @@ async fn a_timed_out_role_keeps_its_unfinished_work_for_the_next_run() {
     assert!(repo.root().join("src/parser.rs").exists());
     assert_eq!(repo.changed_files().unwrap(), Vec::<String>::new());
     assert!(!store.dir().join("unfinished.json").exists());
+}
+
+#[tokio::test]
+async fn a_lost_connection_keeps_the_work_and_tries_again_after_a_pause() {
+    let (_dir, repo) = new_project();
+    let (store, mut state) = new_task(&repo);
+    state.stage = Stage::Working(Role::Developer);
+    let agent = MockAgent::new()
+        .then(Role::Developer, MockStep::Disconnect(half_done()))
+        .then(Role::Developer, developer_finishes());
+
+    orchestrator::run(&repo, &store, &mut state, &agent)
+        .await
+        .unwrap();
+
+    // One call was enough; the second try got the files and nothing to fix.
+    assert_eq!(agent.calls(), [Role::Developer, Role::Developer]);
+    assert_eq!(agent.pauses(), [Duration::ZERO, RECONNECT_PAUSES[0]]);
+    assert!(agent.prompts()[1].contains("- src/half_done.rs"));
+    assert!(!agent.prompts()[1].contains("was not accepted:"));
+    assert!(repo.root().join("src/half_done.rs").exists());
+    assert_eq!(repo.changed_files().unwrap(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_connection_that_does_not_come_back_stops_and_keeps_the_work() {
+    let (_dir, repo) = new_project();
+    let (store, mut state) = new_task(&repo);
+    state.stage = Stage::Working(Role::Developer);
+    let tries = RECONNECT_PAUSES.len() + 1;
+    let mut agent = MockAgent::new();
+    for _ in 0..tries {
+        agent = agent.then(Role::Developer, MockStep::Disconnect(half_done()));
+    }
+    let agent = agent.then(Role::Developer, developer_finishes());
+
+    let stop = orchestrator::run(&repo, &store, &mut state, &agent)
+        .await
+        .unwrap();
+
+    assert!(
+        matches!(&stop, StopReason::Disconnected { role: Role::Developer, problem }
+            if problem.contains("Connection closed")),
+        "{stop:?}"
+    );
+    assert_eq!(agent.calls().len(), tries);
+    assert_eq!(repo.changed_files().unwrap().len(), 2);
+
+    // «Continue» goes on from the kept work.
+    orchestrator::run(&repo, &store, &mut state, &agent)
+        .await
+        .unwrap();
+    assert!(agent.prompts()[tries].contains("- README.md"));
+    assert_eq!(repo.changed_files().unwrap(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_refused_login_is_not_tried_again_and_keeps_the_work() {
+    let (_dir, repo) = new_project();
+    let (store, mut state) = new_task(&repo);
+    state.stage = Stage::Working(Role::Developer);
+    let agent = MockAgent::new().then(Role::Developer, MockStep::SignedOut(half_done()));
+
+    let stop = orchestrator::run(&repo, &store, &mut state, &agent)
+        .await
+        .unwrap();
+
+    assert!(matches!(stop, StopReason::SignInFailed { .. }), "{stop:?}");
+    assert_eq!(agent.calls(), [Role::Developer]);
+    assert_eq!(repo.changed_files().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_lost_connection_does_not_excuse_forbidden_changes() {
+    let (_dir, repo) = new_project();
+    let (store, mut state) = new_task(&repo);
+    state.stage = Stage::Working(Role::Architect);
+    let agent = MockAgent::new().then(Role::Architect, MockStep::Disconnect(half_done()));
+
+    let stop = orchestrator::run(&repo, &store, &mut state, &agent)
+        .await
+        .unwrap();
+
+    assert!(
+        matches!(stop, StopReason::ForbiddenChanges { .. }),
+        "{stop:?}"
+    );
+    assert_eq!(agent.calls(), [Role::Architect]);
 }
 
 #[tokio::test]

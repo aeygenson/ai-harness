@@ -12,6 +12,7 @@ fn job(role: Role) -> RoleJob {
         prompt: "do it".into(),
         output_dir: PathBuf::from("/work/app/.harness/runs/task-001/inbox"),
         stop: harness_core::task::stop_request::StopRequest::new(),
+        start_after: std::time::Duration::ZERO,
     }
 }
 

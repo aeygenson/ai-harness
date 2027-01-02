@@ -48,7 +48,7 @@ const MAX_RESUMED_SHOWN: usize = 50;
 fn resumed_text(files: &[String]) -> String {
     let mut text = String::from(
         "Your previous run of this step stopped before its handoff was accepted (a time or \
-         usage limit, a refused handoff, or a failure after that). The files you had changed are still in the \
+         usage limit, a lost connection, a refused handoff, or a failure after that). The files you had changed are still in the \
          project folder, uncommitted. Read them first and continue from them; do not start \
          over and do not undo them without a reason. Changed files:\n",
     );
