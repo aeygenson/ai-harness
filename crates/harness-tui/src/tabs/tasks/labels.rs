@@ -27,6 +27,9 @@ pub fn stage_label(stage: Stage, tr: &I18n) -> String {
         Stage::WaitingForHuman(WaitReason::ApproveNewApproach) => {
             tr.t("stage.approve_new_approach").into()
         }
+        Stage::WaitingForHuman(WaitReason::ApproveCiChange(_)) => {
+            tr.t("stage.approve_ci_change").into()
+        }
         Stage::WaitingForHuman(WaitReason::StoppedByUser(role)) => {
             tr.f("stage.stopped", &[("role", &role.as_str())])
         }
@@ -64,9 +67,13 @@ pub fn task_stage_label(state: &TaskState, tr: &I18n) -> String {
 /// The stage in the title of a task's steps. An architect that finished its
 /// design and asks about it reads «waiting: design ready, questions from the
 /// architect», not «asked for help»: its work is done, only the answers are missing.
+/// Changed CI settings that wait for approval are named.
 pub(super) fn header_stage_label(task: &TaskView, tr: &I18n) -> String {
     if asks_about_design(task) {
         tr.t("stage.design_questions").into()
+    } else if !task.state.ci_review.waiting_files.is_empty() {
+        let files = task.state.ci_review.waiting_files.join(", ");
+        format!("{}: {files}", stage_label(task.state.stage, tr))
     } else {
         task_stage_label(&task.state, tr)
     }

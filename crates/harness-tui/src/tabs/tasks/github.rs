@@ -5,9 +5,10 @@ use harness_agents::github::{Folder, Waiting};
 use harness_core::config::Config;
 use harness_core::git::Repo;
 use harness_core::task::branch::task_branch;
+use harness_core::task::orchestrator::StopReason;
 use harness_core::task::pull_request::PullRequest;
 use harness_core::task::store::TaskStore;
-use harness_core::task::{Stage, TaskState};
+use harness_core::task::{Stage, TaskState, WaitReason};
 use harness_core::text;
 
 use super::runner::Outcome;
@@ -49,12 +50,23 @@ pub(super) fn without_roles(
     };
     let outcome = Outcome {
         task: state.task_id.clone(),
-        stop: None,
+        stop: ci_change_stop(state.stage),
         published,
         merged,
     };
     let moved = (repo.current_branch().ok(), repo.head().ok()) != before;
     (outcome, moved)
+}
+
+/// The user finished the task, but its changes to CI settings still need their
+/// approval: why the task did not end. `None` at any other stage.
+fn ci_change_stop(stage: Stage) -> Option<StopReason> {
+    match stage {
+        Stage::WaitingForHuman(reason @ WaitReason::ApproveCiChange(_)) => {
+            Some(StopReason::WaitingForHuman(reason))
+        }
+        Stage::WaitingForHuman(_) | Stage::Working(_) | Stage::Done => None,
+    }
 }
 
 /// The message about sending or merging, when the work did one of them.

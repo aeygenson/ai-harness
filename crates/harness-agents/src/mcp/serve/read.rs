@@ -179,6 +179,7 @@ fn state_json(state: &TaskState) -> Value {
         "stage": stage_text(state.stage),
         "round": state.round,
         "max_rounds": state.max_rounds,
+        "ci_files_to_approve": state.ci_review.waiting_files,
         "pull_request": state.pull_request.as_ref().and_then(|p| p.page()),
     })
 }

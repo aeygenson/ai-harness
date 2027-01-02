@@ -170,7 +170,7 @@ fn action_definitions(task: &Value) -> Vec<Value> {
         ),
         action(
             "decide",
-            "The user's decision on a task waiting for them: approve the architect's design (or send it back with to=architect), answer a role's question, send work back, or give a task at its round limit 5 more rounds. Saved like `harness approve`, marked as sent through MCP; then call start_run. Without `to`: the developer after a design, the role a question suggests in answer_to, the stopped role; elsewhere `to` is needed.",
+            "The user's decision on a task waiting for them: approve the architect's design (or send it back with to=architect), answer a role's question, send work back, or give a task at its round limit 5 more rounds. At \"waiting: approve changes to CI\" (task_status lists them in ci_files_to_approve: commands that run on a server, often with secrets) show the user the change first: leaving `to` out approves it, to=developer has it taken back; if it asks for `to`, finish_task approves it. Saved like `harness approve`, marked as sent through MCP; then call start_run. Without `to`: the developer after a design, the role a question suggests in answer_to, the stopped role; elsewhere `to` is needed.",
             &json!({
                 "task": task,
                 "seen_steps": seen_steps,

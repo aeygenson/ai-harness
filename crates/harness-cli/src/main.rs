@@ -43,6 +43,7 @@ mod status;
 mod tasks;
 mod triage;
 mod update;
+mod waiting;
 
 use std::fs;
 use std::path::Path;

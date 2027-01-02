@@ -111,6 +111,11 @@ impl TasksTab {
             Stage::WaitingForHuman(WaitReason::RoundLimitReached) => {
                 Choice::MoreRounds(self.after_round_limit())
             }
+            // Letting the work go on approves the changes to CI settings.
+            Stage::WaitingForHuman(WaitReason::ApproveCiChange(next)) => match next {
+                NextStep::To(role) => Choice::Role(role),
+                NextStep::Done => Choice::Finish,
+            },
             // Sending it to the architect accepts the new approach.
             Stage::WaitingForHuman(WaitReason::ApproveNewApproach) => Choice::Role(Role::Architect),
             // A note to the role the user stopped; «Continue» is in the list too.

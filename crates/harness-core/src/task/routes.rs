@@ -42,6 +42,14 @@ impl ArchitectJob {
         *self == ArchitectJob::Design
     }
 
+    /// Does the architect check finished work in this job, not design?
+    pub fn is_review(self) -> bool {
+        match self {
+            ArchitectJob::Review | ArchitectJob::FinalReview => true,
+            ArchitectJob::Design | ArchitectJob::Rethink | ArchitectJob::NewApproach => false,
+        }
+    }
+
     /// The architect's job after `handoff` is accepted.
     ///
     /// A review starts when the developer hands over finished work, and lasts

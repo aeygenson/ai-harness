@@ -187,8 +187,13 @@ impl Repo {
 
     /// Commits everything that changed. Returns `false` if there was nothing to commit.
     pub fn commit_all(&self, message: &str) -> Result<bool, GitError> {
-        self.git(&["add", "-A"])?;
+        self.stage_all()?;
         self.commit(message, &[])
+    }
+
+    /// Stages everything that changed, as [`Repo::commit_all`] does first.
+    pub(crate) fn stage_all(&self) -> Result<(), GitError> {
+        self.git(&["add", "-A"]).map(drop)
     }
 
     /// Commits what is staged now, without adding anything else; `false`

@@ -7,6 +7,7 @@ use anyhow::Result;
 use harness_core::task::{Stage, WaitReason};
 
 use crate::decide::step_name;
+use crate::waiting::ci_change_waiting;
 use crate::{open_repo, read_task};
 
 /// `harness status`: the task's round and stage, and one line per handoff.
@@ -22,6 +23,9 @@ pub(crate) fn status(project: &Path, task_id: &str) -> Result<()> {
     }
     if let Stage::WaitingForHuman(WaitReason::StoppedByUser(role)) = state.stage {
         println!("  stopped by the user; `harness run {task_id}` continues the {role}");
+    }
+    if let Some(text) = ci_change_waiting(&state) {
+        println!("{text}");
     }
     if let Some(page) = state.pull_request.as_ref().and_then(|p| p.page()) {
         println!("  pull request: {page}");

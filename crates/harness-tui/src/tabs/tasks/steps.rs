@@ -38,7 +38,8 @@ impl TasksTab {
                 | WaitReason::AcceptResult
                 | WaitReason::RoleAskedForHelp(_)
                 | WaitReason::RoundLimitReached
-                | WaitReason::ApproveNewApproach,
+                | WaitReason::ApproveNewApproach
+                | WaitReason::ApproveCiChange(_),
             ) => {}
             Stage::WaitingForHuman(WaitReason::StoppedByUser(_))
             | Stage::Working(_)
@@ -174,7 +175,8 @@ pub(super) fn waits_on(task: &TaskView, role: Role) -> bool {
             role == Role::Architect
         }
         // Only the user's acceptance is awaited, no role's.
-        Stage::WaitingForHuman(WaitReason::AcceptResult) | Stage::Done => false,
+        Stage::WaitingForHuman(WaitReason::AcceptResult | WaitReason::ApproveCiChange(_))
+        | Stage::Done => false,
         Stage::WaitingForHuman(WaitReason::RoundLimitReached) => task
             .steps
             .last()
